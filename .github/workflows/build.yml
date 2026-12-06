@@ -1,0 +1,73 @@
+name: Build PokeBeasts (.hmod Wasm)
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      HORIZON_SDK_COMMIT: f1bb66f353cf67f2aa4665293fc75c8d91186fc7
+      RUST_TOOLCHAIN: "1.99.1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain (1.99.1 + wasm32)
+        run: |
+          rustup toolchain install ${{ env.RUST_TOOLCHAIN }} --profile minimal --component rust-src
+          rustup default ${{ env.RUST_TOOLCHAIN }}
+          rustup target add wasm32-unknown-unknown --toolchain ${{ env.RUST_TOOLCHAIN }}
+
+      - name: Cache cargo-horizon-mod binary
+        id: cache-tool
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/cargo-horizon-mod
+          key: cargo-horizon-mod-${{ env.HORIZON_SDK_COMMIT }}
+
+      - name: Build cargo-horizon-mod from official dl.playhorizon.dev source
+        if: steps.cache-tool.outputs.cache-hit != 'true'
+        run: |
+          curl -fsSL "https://dl.playhorizon.dev/nightly/horizon-source.tar.gz" -o /tmp/horizon-source.tar.gz
+          mkdir -p /tmp/horizon-src
+          tar -xzf /tmp/horizon-source.tar.gz -C /tmp/horizon-src --strip-components=1
+          cargo install --locked --path /tmp/horizon-src/crates/cargo-horizon-mod
+          rm -rf /tmp/horizon-src /tmp/horizon-source.tar.gz
+
+      - name: Fetch pinned Horizon f1bb66f SDK api-source
+        run: |
+          mkdir -p .horizon/sdk/api
+          curl -fsSL "https://dl.playhorizon.dev/sdk-${{ env.HORIZON_SDK_COMMIT }}/api-source.tar.xz" -o /tmp/api-source.tar.xz
+          tar -xJf /tmp/api-source.tar.xz -C .horizon/sdk/api
+          curl -fsSL "https://dl.playhorizon.dev/sdk-${{ env.HORIZON_SDK_COMMIT }}/sdk.json" -o .horizon/sdk/sdk.json
+          curl -fsSL "https://dl.playhorizon.dev/sdk-${{ env.HORIZON_SDK_COMMIT }}/surface.json" -o .horizon/sdk/surface.json
+          rm -f /tmp/api-source.tar.xz
+
+      - name: Regenerate item assets
+        run: python3 scripts/gen_assets.py
+
+      - name: Run Rust unit tests
+        run: cargo test
+
+      - name: Build WebAssembly .hmod package
+        run: |
+          cargo horizon-mod build --wasm
+          cargo horizon-mod check target/horizon-mod/poke_beasts.hmod
+
+      - name: Upload poke_beasts.hmod artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: poke-beasts-hmod
+          path: target/horizon-mod/poke_beasts.hmod
+
+      - name: Publish GitHub Release on tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: target/horizon-mod/poke_beasts.hmod

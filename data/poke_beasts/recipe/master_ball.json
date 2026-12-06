@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    " D ",
+    "ABA",
+    " D "
+  ],
+  "key": {
+    "D": "minecraft:diamond",
+    "A": "minecraft:amethyst_shard",
+    "B": "poke_beasts:great_ball"
+  },
+  "result": {
+    "id": "poke_beasts:master_ball",
+    "count": 2
+  }
+}

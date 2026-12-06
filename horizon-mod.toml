@@ -1,0 +1,9 @@
+id = "poke_beasts"
+name = "PokeBeasts"
+version = "1.0.0"
+description = "Atrapa animales de Minecraft como Pokémon, sube su nivel y dales órdenes de combate con interfaz visual 3D."
+authors = ["Manu & Partner"]
+license = "MIT"
+api = "0.2"
+side = "both"
+capabilities = ["registries"]

@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    " G ",
+    "GAG",
+    " S "
+  ],
+  "key": {
+    "G": "minecraft:gold_ingot",
+    "A": "minecraft:amethyst_shard",
+    "S": "minecraft:string"
+  },
+  "result": {
+    "id": "poke_beasts:beast_whistle",
+    "count": 1
+  }
+}
