@@ -1,0 +1,18 @@
+{
+  "template": "minecraft:wolf",
+  "shadow_radius": 0.7,
+  "attributes": {
+    "minecraft:max_health": 36.0,
+    "minecraft:movement_speed": 0.36
+  },
+  "passenger_attachments": [
+    0.0,
+    1.15,
+    0.0
+  ],
+  "sounds": {
+    "ambient": "minecraft:entity.ravager.roar",
+    "hurt": "minecraft:entity.wolf.hurt",
+    "death": "minecraft:entity.wolf.death"
+  }
+}

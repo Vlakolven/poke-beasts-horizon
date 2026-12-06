@@ -1,0 +1,18 @@
+{
+  "template": "minecraft:zombie",
+  "shadow_radius": 0.65,
+  "attributes": {
+    "minecraft:max_health": 46.0,
+    "minecraft:movement_speed": 0.33
+  },
+  "passenger_attachments": [
+    0.0,
+    2.05,
+    0.0
+  ],
+  "sounds": {
+    "ambient": "minecraft:entity.enderman.ambient",
+    "hurt": "minecraft:entity.enderman.hurt",
+    "death": "minecraft:entity.enderman.death"
+  }
+}

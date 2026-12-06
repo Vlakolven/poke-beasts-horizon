@@ -1,0 +1,18 @@
+{
+  "template": "minecraft:wolf",
+  "shadow_radius": 0.85,
+  "attributes": {
+    "minecraft:max_health": 42.0,
+    "minecraft:movement_speed": 0.34
+  },
+  "passenger_attachments": [
+    0.0,
+    0.95,
+    0.0
+  ],
+  "sounds": {
+    "ambient": "minecraft:entity.dolphin.ambient",
+    "hurt": "minecraft:entity.dolphin.hurt",
+    "death": "minecraft:entity.dolphin.death"
+  }
+}

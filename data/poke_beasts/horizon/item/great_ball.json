@@ -1,5 +1,5 @@
 {
-  "template": "minecraft:iron_nugget",
+  "template": "minecraft:paper",
   "max_stack_size": 16,
   "rarity": "rare"
 }

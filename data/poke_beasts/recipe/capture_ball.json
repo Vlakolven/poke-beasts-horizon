@@ -8,7 +8,7 @@
   "key": {
     "R": "minecraft:red_dye",
     "I": "minecraft:iron_ingot",
-    "A": "minecraft:amethyst_shard"
+    "A": "minecraft:redstone"
   },
   "result": {
     "id": "poke_beasts:capture_ball",

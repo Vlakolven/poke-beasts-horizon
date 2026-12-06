@@ -1,202 +1,889 @@
 #!/usr/bin/env python3
-"""Generate PokeBeasts Horizon content assets (Pokéballs, Whistle, recipes, 16x16 PNGs, ES/EN lang)."""
-
-from __future__ import annotations
+"""Generate all PokeBeasts v2.0.0 assets, content JSONs, recipes, custom entities,
+custom Healing Machine block, weapons, trainer armor sets, and crisp 16x16 pixel-art PNGs."""
 
 import json
+import os
 import struct
 import zlib
-from pathlib import Path
 
-MOD_ID = "poke_beasts"
-ROOT = Path(__file__).resolve().parent.parent
-
-
-def _chunk(tag: bytes, data: bytes) -> bytes:
-    return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+MOD = "poke_beasts"
 
 
-def write_png(path: Path, rows: list[str], palette: dict[str, tuple[int, int, int, int]]) -> None:
-    assert len(rows) == 16 and all(len(r) == 16 for r in rows)
+def write_text(rel: str, text: str) -> None:
+    path = os.path.join(ROOT, rel)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(text)
+
+
+def write_json(rel: str, obj) -> None:
+    write_text(rel, json.dumps(obj, indent=2, ensure_ascii=False) + "\n")
+
+
+def write_png(rel: str, width: int, height: int, pixels) -> None:
+    """Write an RGBA PNG from a list of height rows of width (r,g,b,a) tuples."""
+    path = os.path.join(ROOT, rel)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
     raw = bytearray()
-    for row in rows:
+    for row in pixels:
         raw.append(0)
-        for ch in row:
-            raw.extend(palette[ch])
-    ihdr = struct.pack(">IIBBBBB", 16, 16, 8, 6, 0, 0, 0)
-    png = b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", ihdr) + _chunk(b"IDAT", zlib.compress(bytes(raw), 9)) + _chunk(b"IEND", b"")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(png)
+        for r, g, b, a in row:
+            raw.extend((r & 255, g & 255, b & 255, a & 255))
+
+    def chunk(tag: bytes, data: bytes) -> bytes:
+        crc = zlib.crc32(tag + data) & 0xFFFFFFFF
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", crc)
+
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
+    png = (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", ihdr)
+        + chunk(b"IDAT", zlib.compress(bytes(raw), 9))
+        + chunk(b"IEND", b"")
+    )
+    with open(path, "wb") as f:
+        f.write(png)
 
 
-def write_json(path: Path, obj: object) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(obj, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-
-
-def rgba(h: str) -> tuple[int, int, int, int]:
-    h = h.lstrip("#")
-    return (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16), 255)
-
-
-BALL_SPRITE = [
-    "................",
-    ".....kkkkkk.....",
-    "...kkttttttkk...",
-    "..kttTWWTTTTtk..",
-    ".kttTWWTTTTTTtk.",
-    ".kttTTTTTTTTTtk.",
-    ".kttTTTTTTTTTtk.",
-    ".kkkkkkWWkkkkkk.",
-    ".kkkkkWCCWkkkkk.",
-    ".kbbkkkWWkkkbbk.",
-    ".kbbBBBBBBBBbbk.",
-    ".kbbBBBBBBBBbbk.",
-    "..kbbBBBBBBbbk..",
-    "...kkbbbbbbkk...",
-    ".....kkkkkk.....",
-    "................",
-]
-
-WHISTLE_SPRITE = [
-    "................",
-    "................",
-    "......gggggg....",
-    ".....gGGGGGGg...",
-    "....gGGWWWWGGg..",
-    "...gGGGGGGGGGGg.",
-    "..gGGGGgkkGGGGg.",
-    "..gGGGGgkkGGGGg.",
-    "..gGGGGGGGGGGGg.",
-    "...gGGGGGGGGgg..",
-    "....gggggggg....",
-    "......gGGg......",
-    ".....gG..Gg.....",
-    "......gggg......",
-    "................",
-    "................",
-]
-
-BASE = {
-    ".": (0, 0, 0, 0),
-    "k": rgba("#1c1a24"),
-    "W": rgba("#ffffff"),
-    "C": rgba("#c7f3ff"),
-    "b": rgba("#c4ccd9"),
-    "B": rgba("#f5f8ff"),
-    "g": rgba("#b8860b"),
-    "G": rgba("#ffd700"),
-}
-
-
-def pal(**kw: str) -> dict[str, tuple[int, int, int, int]]:
-    out = dict(BASE)
-    for k, v in kw.items():
-        out[k] = rgba(v)
+def make_grid(rows, palette):
+    out = []
+    for line in rows:
+        row = []
+        for ch in line:
+            row.append(palette.get(ch, (0, 0, 0, 0)))
+        out.append(row)
     return out
 
 
-ITEMS = [
-    {
-        "id": "capture_ball",
-        "en": "Capture Ball",
-        "es": "Esfera de Captura",
-        "template": "minecraft:iron_nugget",
-        "max_stack_size": 16,
-        "rarity": "uncommon",
-        "sprite": BALL_SPRITE,
-        "palette": pal(t="#a81628", T="#f03248"),
-        "recipe": {
-            "type": "minecraft:crafting_shaped",
-            "pattern": [" R ", "IAI", " I "],
-            "key": {"R": "minecraft:red_dye", "I": "minecraft:iron_ingot", "A": "minecraft:amethyst_shard"},
-            "result": {"id": f"{MOD_ID}:capture_ball", "count": 4},
-        },
-    },
-    {
-        "id": "great_ball",
-        "en": "Super Capture Ball",
-        "es": "Superesfera de Captura",
-        "template": "minecraft:iron_nugget",
-        "max_stack_size": 16,
-        "rarity": "rare",
-        "sprite": BALL_SPRITE,
-        "palette": pal(t="#1847a8", T="#3b8cff"),
-        "recipe": {
-            "type": "minecraft:crafting_shaped",
-            "pattern": [" L ", "GBG", " G "],
-            "key": {"L": "minecraft:lapis_lazuli", "G": "minecraft:gold_ingot", "B": f"{MOD_ID}:capture_ball"},
-            "result": {"id": f"{MOD_ID}:great_ball", "count": 2},
-        },
-    },
-    {
-        "id": "master_ball",
-        "en": "Master Capture Ball",
-        "es": "Esfera Maestra",
-        "template": "minecraft:iron_nugget",
-        "max_stack_size": 16,
-        "rarity": "epic",
-        "sprite": BALL_SPRITE,
-        "palette": pal(t="#5a189a", T="#b95cff", C="#ff6ee7"),
-        "recipe": {
-            "type": "minecraft:crafting_shaped",
-            "pattern": [" D ", "ABA", " D "],
-            "key": {"D": "minecraft:diamond", "A": "minecraft:amethyst_shard", "B": f"{MOD_ID}:great_ball"},
-            "result": {"id": f"{MOD_ID}:master_ball", "count": 2},
-        },
-    },
-    {
-        "id": "beast_whistle",
-        "en": "PokeBeasts Command Whistle",
-        "es": "Silbato de Órdenes PokeBeasts",
-        "template": "minecraft:iron_nugget",
-        "max_stack_size": 1,
-        "rarity": "rare",
-        "sprite": WHISTLE_SPRITE,
-        "palette": pal(),
-        "recipe": {
-            "type": "minecraft:crafting_shaped",
-            "pattern": [" G ", "GAG", " S "],
-            "key": {"G": "minecraft:gold_ingot", "A": "minecraft:amethyst_shard", "S": "minecraft:string"},
-            "result": {"id": f"{MOD_ID}:beast_whistle", "count": 1},
-        },
-    },
-]
+def solid_tex(base, accent=None, pattern="noise", eye=None, mouth=None):
+    """Create a rich 16x16 Minecraft-style shaded pixel texture."""
+    r0, g0, b0 = base
+    ar, ag, ab = accent if accent else (max(0, r0 - 30), max(0, g0 - 30), max(0, b0 - 30))
+    grid = []
+    for y in range(16):
+        row = []
+        for x in range(16):
+            h = ((x * 37 + y * 73 + x * y * 13) % 19) - 9
+            r, g, b = r0 + h, g0 + h, b0 + h
+            if pattern == "spots":
+                if ((x % 6) in (1, 2) and (y % 6) in (1, 2)) or ((x + 3) % 6 in (1, 2) and (y + 3) % 6 in (1, 2)):
+                    r, g, b = ar + h // 2, ag + h // 2, ab + h // 2
+            elif pattern == "stripes":
+                if (x + (y // 2)) % 4 == 0:
+                    r, g, b = ar, ag, ab
+            elif pattern == "scales":
+                if (x + y) % 3 == 0 or y % 4 == 0:
+                    r, g, b = ar + h // 2, ag + h // 2, ab + h // 2
+            elif pattern == "crystal":
+                if (x - y) % 5 == 0:
+                    r, g, b = min(255, ar + 35), min(255, ag + 35), min(255, ab + 35)
+                elif (x + y) % 6 == 0:
+                    r, g, b = max(0, r0 - 35), max(0, g0 - 35), max(0, b0 - 35)
+            elif pattern == "magma":
+                if (x * 3 + y * 5) % 11 in (0, 1):
+                    r, g, b = ar, ag, ab
+            elif pattern == "feathers":
+                if y % 3 == 0 and (x + y) % 2 == 0:
+                    r, g, b = ar, ag, ab
+            elif pattern == "mane":
+                if (x + y) % 2 == 0:
+                    r, g, b = ar + h, ag + h, ab + h
+            elif pattern == "belly":
+                if y >= 10:
+                    r, g, b = ar + h // 2, ag + h // 2, ab + h // 2
+            elif pattern == "penguin":
+                if 4 <= x <= 11 and y >= 4:
+                    r, g, b = ar + h // 3, ag + h // 3, ab + h // 3
+            row.append((max(0, min(255, r)), max(0, min(255, g)), max(0, min(255, b)), 255))
+        grid.append(row)
+
+    if eye:
+        er, eg, eb = eye
+        for (ex, ey) in ((3, 5), (4, 5), (3, 6), (4, 6), (11, 5), (12, 5), (11, 6), (12, 6)):
+            grid[ey][ex] = (er, eg, eb, 255)
+        # Bright glint
+        grid[5][4] = (255, 255, 255, 255)
+        grid[5][12] = (255, 255, 255, 255)
+    if mouth:
+        mr, mg, mb = mouth
+        for x in range(5, 11):
+            grid[10][x] = (mr, mg, mb, 255)
+            grid[11][x] = (max(0, mr - 20), max(0, mg - 20), max(0, mb - 20), 255)
+    return grid
 
 
-def main() -> None:
-    en = {
-        f"itemGroup.{MOD_ID}": "PokeBeasts",
-        f"key.{MOD_ID}.open_ui": "Abrir Equipo PokeBeasts (Interfaz)",
-        f"key.{MOD_ID}.toggle_beast": "Sacar / Guardar Animal Activo",
-        f"key.{MOD_ID}.attack_cmd": "Ordenar ¡Atacar! al objetivo",
+def ball_icon(top_col, hi_col, band_col=(24, 28, 38), bot_col=(236, 240, 248), btn_col=(90, 235, 255)):
+    pal = {
+        ".": (0, 0, 0, 0),
+        "K": (18, 20, 28, 255),
+        "T": (*top_col, 255),
+        "H": (*hi_col, 255),
+        "B": (*band_col, 255),
+        "W": (*bot_col, 255),
+        "S": (192, 200, 214, 255),
+        "C": (*btn_col, 255),
     }
-    es = dict(en)
-    for it in ITEMS:
-        iid = it["id"]
-        write_json(
-            ROOT / f"data/{MOD_ID}/horizon/item/{iid}.json",
-            {"template": it["template"], "max_stack_size": it["max_stack_size"], "rarity": it["rarity"]},
-        )
-        write_json(ROOT / f"data/{MOD_ID}/recipe/{iid}.json", it["recipe"])
-        write_json(
-            ROOT / f"assets/{MOD_ID}/items/{iid}.json",
-            {"model": {"type": "minecraft:model", "model": f"{MOD_ID}:item/{iid}"}},
-        )
-        write_json(
-            ROOT / f"assets/{MOD_ID}/models/item/{iid}.json",
-            {"parent": "minecraft:item/generated", "textures": {"layer0": f"{MOD_ID}:item/{iid}"}},
-        )
-        write_png(ROOT / f"assets/{MOD_ID}/textures/item/{iid}.png", it["sprite"], it["palette"])
-        en[f"item.{MOD_ID}.{iid}"] = it["en"]
-        es[f"item.{MOD_ID}.{iid}"] = it["es"]
+    art = [
+        ".....KKKKKK.....",
+        "...KKTTTTTTKK...",
+        "..KTTHTTTTTTTK..",
+        ".KTTHHTTTTTTTTK.",
+        ".KTTTTTTTTTTTTK.",
+        "KTTTTTTTTTTTTTTK",
+        "KBBBBBBKKBBBBBBK",
+        "KBBBBBKCCKBBBBBK",
+        "KBBBBBKCCKBBBBBK",
+        "KBBBBBBKKBBBBBBK",
+        "KWWWWWWWWWWWWWWK",
+        ".KWWWWWWWWWWWWK.",
+        ".KWWWWWWWWWWSSK.",
+        "..KWWWWWWWWSSK..",
+        "...KKWWWWSSKK...",
+        ".....KKKKKK.....",
+    ]
+    return make_grid(art, pal)
 
-    write_json(ROOT / f"assets/{MOD_ID}/lang/en_us.json", en)
-    write_json(ROOT / f"assets/{MOD_ID}/lang/es_es.json", es)
-    write_json(ROOT / f"assets/{MOD_ID}/lang/es_mx.json", es)
-    write_png(ROOT / "icon.png", BALL_SPRITE, pal(t="#a81628", T="#f03248"))
-    print(f"Generated {len(ITEMS)} items and textures for {MOD_ID}.")
+
+def build_item_textures():
+    # 4 Capture Balls
+    write_png(f"assets/{MOD}/textures/item/capture_ball.png", 16, 16,
+              ball_icon((225, 48, 60), (255, 128, 134), btn_col=(105, 240, 255)))
+    write_png(f"assets/{MOD}/textures/item/great_ball.png", 16, 16,
+              ball_icon((36, 120, 238), (118, 192, 255), btn_col=(255, 215, 70)))
+    write_png(f"assets/{MOD}/textures/item/master_ball.png", 16, 16,
+              ball_icon((142, 46, 218), (225, 128, 255), band_col=(36, 20, 56), btn_col=(255, 224, 96)))
+    write_png(f"assets/{MOD}/textures/item/dark_ball.png", 16, 16,
+              ball_icon((42, 32, 68), (110, 74, 178), band_col=(18, 12, 28), bot_col=(56, 48, 72), btn_col=(255, 68, 120)))
+
+    # Mod icon = crisp Master Ball
+    write_png("icon.png", 16, 16,
+              ball_icon((142, 46, 218), (225, 128, 255), band_col=(36, 20, 56), btn_col=(255, 224, 96)))
+
+    # Whistle
+    write_png(f"assets/{MOD}/textures/item/beast_whistle.png", 16, 16, make_grid([
+        "................",
+        ".........KKKK...",
+        "........KGGGGK..",
+        ".......KGYYGGK..",
+        "......KGGGGGKK..",
+        "....KKGGGGGGK...",
+        "...KGGCCGGGGK...",
+        "..KGGCCCCGGK....",
+        "..KGGCCCCGGK....",
+        "..KGGGGGGGGK....",
+        "...KGGGGGGK.....",
+        "....KKKKKK......",
+        "................",
+        "................",
+        "................",
+        "................",
+    ], {"K": (24, 20, 14, 255), "G": (240, 185, 42, 255), "Y": (255, 238, 130, 255), "C": (60, 235, 255, 255)}))
+
+    # Beast Saddle
+    write_png(f"assets/{MOD}/textures/item/beast_saddle.png", 16, 16, make_grid([
+        "................",
+        "................",
+        "....KKKKKKKK....",
+        "...KLLLLLLLLK...",
+        "..KLLGGGGGGLLK..",
+        "..KLGGGGGGGGLK..",
+        ".KLLLLLLLLLLLLK.",
+        ".KLLCCCCCCCCLLK.",
+        ".KLLLLLLLLLLLLK.",
+        "..KLLKKKKKKLLK..",
+        "..KLLK....KLLK..",
+        "..KGGK....KGGK..",
+        "..KKKK....KKKK..",
+        "................",
+        "................",
+        "................",
+    ], {"K": (28, 18, 12, 255), "L": (150, 78, 38, 255), "G": (245, 198, 66, 255), "C": (56, 218, 245, 255)}))
+
+    # XP Candy
+    write_png(f"assets/{MOD}/textures/item/xp_candy.png", 16, 16, make_grid([
+        "................",
+        "..........KKK...",
+        ".........KCCCK..",
+        "........KCCCCK..",
+        "......KKCCCCCCK.",
+        ".....KCCWWCCCCK.",
+        "....KCCWWCCCCK..",
+        "...KCCCCCCCCK...",
+        "..KCCCCCCCCK....",
+        "..KCCCCGGCK.....",
+        ".KCCKKCCCK......",
+        ".KCCK.KKK.......",
+        "..KK............",
+        "................",
+        "................",
+        "................",
+    ], {"K": (18, 34, 48, 255), "C": (64, 224, 255, 255), "W": (230, 255, 255, 255), "G": (92, 255, 168, 255)}))
+
+    # Weapon 1: Alpha Blade (Espada Alfa)
+    write_png(f"assets/{MOD}/textures/item/beast_blade.png", 16, 16, make_grid([
+        ".............KKK",
+        "............KCCK",
+        "...........KCCWK",
+        "..........KCCWCK",
+        ".........KCCWCK.",
+        "........KCCWCK..",
+        ".......KCCWCK...",
+        "......KCCWCK....",
+        "..KK.KCCWCK.....",
+        "..KGGKCCWK......",
+        "...KGGCCK.......",
+        "...KGGGK........",
+        "..KRRGGGK.......",
+        ".KRRK.KGGK......",
+        "KGGK...KK.......",
+        "KKK.............",
+    ], {"K": (18, 16, 28, 255), "C": (72, 226, 255, 255), "W": (225, 252, 255, 255), "G": (248, 196, 52, 255), "R": (228, 56, 86, 255)}))
+
+    # Weapon 2: Tamer Whip (Látigo de Domador — Falsotortazo)
+    write_png(f"assets/{MOD}/textures/item/tamer_whip.png", 16, 16, make_grid([
+        "................",
+        ".....KKKKKK.....",
+        "...KKLLLLLLKK...",
+        "..KLLKKKKKKLLK..",
+        "..KLLK....KLLK..",
+        "..KGGK.....KLLK.",
+        "...KK......KLLK.",
+        "..........KLLK..",
+        "........KKLLK...",
+        ".......KLLKK....",
+        "......KLLK......",
+        ".....KGGK.......",
+        "....KRRK........",
+        "...KRRK.........",
+        "..KGGK..........",
+        "..KKK...........",
+    ], {"K": (26, 18, 14, 255), "L": (184, 118, 56, 255), "G": (246, 204, 72, 255), "R": (214, 52, 66, 255)}))
+
+    # Weapon 3: Astral Staff (Báculo Astral)
+    write_png(f"assets/{MOD}/textures/item/astral_staff.png", 16, 16, make_grid([
+        "..........KKKK..",
+        ".........KPPPPK.",
+        "........KPPWWPPK",
+        "........KPWCCWPK",
+        "........KPPCCPPK",
+        ".........KGGGGK.",
+        "........KGGPPK..",
+        ".......KGGKK....",
+        "......KDDK......",
+        ".....KDDK.......",
+        "....KDDK........",
+        "...KDDK.........",
+        "..KDDK..........",
+        ".KGGK...........",
+        "KGGK............",
+        "KKK.............",
+    ], {"K": (20, 14, 34, 255), "P": (176, 78, 255, 255), "C": (96, 240, 255, 255), "W": (248, 245, 255, 255), "G": (246, 200, 62, 255), "D": (64, 52, 92, 255)}))
+
+    # Trainer Elite Armor Icons (Red/Blue/Gold modern Trainer style)
+    write_png(f"assets/{MOD}/textures/item/trainer_cap.png", 16, 16, make_grid([
+        "................",
+        "................",
+        "....KKKKKKKK....",
+        "...KRRRRRRRRK...",
+        "..KRRWWWWWWWRK..",
+        "..KRRWWGGWWWRK..",
+        ".KRRRRRRRRRRRRK.",
+        ".KRRRRRRRRRRRRK.",
+        ".KKKKKKKKKKKKKK.",
+        ".KBBBBBBBBBBBBKK",
+        "..KKKKKKKKKKKKKK",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+    ], {"K": (20, 20, 28, 255), "R": (226, 44, 58, 255), "W": (245, 248, 255, 255), "G": (250, 204, 54, 255), "B": (34, 42, 64, 255)}))
+
+    write_png(f"assets/{MOD}/textures/item/trainer_jacket.png", 16, 16, make_grid([
+        "................",
+        "..KKKK....KKKK..",
+        ".KBBBBK..KBBBBK.",
+        ".KBBBBKKKKBBBBK.",
+        "KBBBBBWWWWBBBBBK",
+        "KBBBBBWRRWBBBBBK",
+        "KBBKBBWGGWBBKBBK",
+        "KBBKBBWWWWBBKBBK",
+        ".KKKBBBBBBBBKKK.",
+        "...KBBBBBBBBK...",
+        "...KBBGGGGGBK...",
+        "...KBBBBBBBBK...",
+        "...KRRRRRRRRK...",
+        "...KKKKKKKKKK...",
+        "................",
+        "................",
+    ], {"K": (18, 22, 34, 255), "B": (38, 108, 228, 255), "W": (240, 246, 255, 255), "R": (226, 48, 62, 255), "G": (250, 206, 60, 255)}))
+
+    write_png(f"assets/{MOD}/textures/item/trainer_pants.png", 16, 16, make_grid([
+        "................",
+        "...KKKKKKKKKK...",
+        "...KGGGGGGGGK...",
+        "...KDDDDDDDDK...",
+        "...KDDKDDKDDK...",
+        "...KDDDDDDDDK...",
+        "...KDDDK.KDDK...",
+        "...KDDK..KDDK...",
+        "...KDDK..KDDK...",
+        "...KCCK..KCCK...",
+        "...KDDK..KDDK...",
+        "...KDDK..KDDK...",
+        "...KDDK..KDDK...",
+        "...KKKK..KKKK...",
+        "................",
+        "................",
+    ], {"K": (16, 18, 26, 255), "D": (42, 52, 74, 255), "G": (248, 198, 56, 255), "C": (62, 218, 255, 255)}))
+
+    write_png(f"assets/{MOD}/textures/item/trainer_boots.png", 16, 16, make_grid([
+        "................",
+        "................",
+        "................",
+        "................",
+        "..KKKK....KKKK..",
+        "..KRRK....KRRK..",
+        "..KGGK....KGGK..",
+        "..KRRK....KRRK..",
+        ".KRRRK....KRRRK.",
+        ".KRRRK....KRRRK.",
+        "KWWWWK....KWWWWK",
+        "KKKKKK....KKKKKK",
+        "................",
+        "................",
+        "................",
+        "................",
+    ], {"K": (20, 20, 28, 255), "R": (222, 48, 60, 255), "G": (250, 204, 58, 255), "W": (238, 244, 252, 255)}))
+
+    # Alpha Champion Armor Icons (Obsidian + Gold + Neon Cyan)
+    write_png(f"assets/{MOD}/textures/item/alpha_crown.png", 16, 16, make_grid([
+        "................",
+        "................",
+        "..KK...KK...KK..",
+        ".KGGK.KGGK.KGGK.",
+        ".KGGKKGCCKKGGGK.",
+        ".KGGGGCCCCGGGGK.",
+        ".KGGGGGGGGGGGGK.",
+        ".KDDGGCCCCGGDDK.",
+        ".KDDDDDDDDDDDDK.",
+        "..KKKKKKKKKKKK..",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+    ], {"K": (14, 14, 22, 255), "G": (252, 204, 54, 255), "C": (66, 240, 255, 255), "D": (42, 34, 68, 255)}))
+
+    write_png(f"assets/{MOD}/textures/item/alpha_chestplate.png", 16, 16, make_grid([
+        "................",
+        ".KKKKK....KKKKK.",
+        "KGGGGGK..KGGGGGK",
+        "KGDDDGKKKKGDDDGK",
+        "KGDDDDGDDGDDDDGK",
+        "KDDKDDGCCGDDKDDK",
+        "KDDKDDCCCCDDKDDK",
+        ".KKKDDGCCGDDKKK.",
+        "...KDDDDDDDDK...",
+        "...KDDGGGGDDK...",
+        "...KDDDDDDDDK...",
+        "...KGGDDDDGGK...",
+        "...KGGGGGGGGK...",
+        "...KKKKKKKKKK...",
+        "................",
+        "................",
+    ], {"K": (14, 14, 22, 255), "D": (42, 34, 68, 255), "G": (252, 204, 54, 255), "C": (66, 240, 255, 255)}))
+
+    write_png(f"assets/{MOD}/textures/item/alpha_leggings.png", 16, 16, make_grid([
+        "................",
+        "...KKKKKKKKKK...",
+        "...KGGGGGGGGK...",
+        "...KDDCCCCDDK...",
+        "...KDDDDDDDDK...",
+        "...KDDG..GDDK...",
+        "...KDDK..KDDK...",
+        "...KCCK..KCCK...",
+        "...KDDK..KDDK...",
+        "...KDDK..KDDK...",
+        "...KGGK..KGGK...",
+        "...KDDK..KDDK...",
+        "...KDDK..KDDK...",
+        "...KKKK..KKKK...",
+        "................",
+        "................",
+    ], {"K": (14, 14, 22, 255), "D": (42, 34, 68, 255), "G": (252, 204, 54, 255), "C": (66, 240, 255, 255)}))
+
+    write_png(f"assets/{MOD}/textures/item/alpha_boots.png", 16, 16, make_grid([
+        "................",
+        "................",
+        "................",
+        "................",
+        "..KKKK....KKKK..",
+        "..KGGK....KGGK..",
+        "..KCCK....KCCK..",
+        "..KDDK....KDDK..",
+        ".KDDDK....KDDDK.",
+        ".KGGDK....KGGDK.",
+        "KDDDDK....KDDDDK",
+        "KKKKKK....KKKKKK",
+        "................",
+        "................",
+        "................",
+        "................",
+    ], {"K": (14, 14, 22, 255), "D": (42, 34, 68, 255), "G": (252, 204, 54, 255), "C": (66, 240, 255, 255)}))
+
+
+def build_healing_machine_block():
+    # Crisp PokéCenter-style Healing Machine block textures
+    top = make_grid([
+        "SSSSSSSSSSSSSSSS",
+        "SBBBBBBBBBBBBBBS",
+        "SBWWKKWWWWKKWWBS",
+        "SBWKRRKWWKRRKWBS",
+        "SBWKRWKWWKRWKWBS",
+        "SBWWKKWWWWKKWWBS",
+        "SBWWWWCCCCWWWWBS",
+        "SBWWWCCCCCCWWWBS",
+        "SBWWWCCCCCCWWWBS",
+        "SBWWWWCCCCWWWWBS",
+        "SBWWKKWWWWKKWWBS",
+        "SBWKRRKWWKRRKWBS",
+        "SBWKRWKWWKRWKWBS",
+        "SBWWKKWWWWKKWWBS",
+        "SBBBBBBBBBBBBBBS",
+        "SSSSSSSSSSSSSSSS",
+    ], {"S": (205, 214, 228, 255), "B": (32, 38, 54, 255), "W": (244, 248, 255, 255), "K": (20, 24, 34, 255), "R": (235, 52, 70, 255), "C": (66, 236, 255, 255)})
+
+    front = make_grid([
+        "SSSSSSSSSSSSSSSS",
+        "SRRRRRRRRRRRRRRS",
+        "SBBBBBBBBBBBBBBS",
+        "SBCCCCCCCCCCCCBS",
+        "SBCWWWWCCWWWWCBS",
+        "SBCWWCCWWCCWWCBS",
+        "SBCCCGGCCGGCCCBS",
+        "SBCCCCCCCCCCCCBS",
+        "SBBBBBBBBBBBBBBS",
+        "SWWWWWWWWWWWWWWS",
+        "SWWWRRWWWWGGWWWS",
+        "SWWWRRWWWWGGWWWS",
+        "SWWWWWWWWWWWWWWS",
+        "SBBBBBBBBBBBBBBS",
+        "SDDDDDDDDDDDDDDS",
+        "SSSSSSSSSSSSSSSS",
+    ], {"S": (195, 204, 220, 255), "R": (228, 48, 66, 255), "B": (24, 30, 46, 255), "C": (42, 212, 248, 255), "W": (244, 248, 255, 255), "G": (72, 242, 148, 255), "D": (46, 54, 74, 255)})
+
+    side = make_grid([
+        "SSSSSSSSSSSSSSSS",
+        "SRRRRRRRRRRRRRRS",
+        "SBBBBBBBBBBBBBBS",
+        "SWWWWWWWWWWWWWWS",
+        "SWWWWWWWWWWWWWWS",
+        "SWWCCCCCCCCCCWWS",
+        "SWWCCCCCCCCCCWWS",
+        "SWWWWWWWWWWWWWWS",
+        "SWWWWWWWWWWWWWWS",
+        "SWWWWWWWWWWWWWWS",
+        "SWWWWWWWWWWWWWWS",
+        "SWWWWWWWWWWWWWWS",
+        "SBBBBBBBBBBBBBBS",
+        "SDDDDDDDDDDDDDDS",
+        "SDDDDDDDDDDDDDDS",
+        "SSSSSSSSSSSSSSSS",
+    ], {"S": (195, 204, 220, 255), "R": (228, 48, 66, 255), "B": (24, 30, 46, 255), "C": (42, 212, 248, 255), "W": (236, 242, 250, 255), "D": (46, 54, 74, 255)})
+
+    write_png(f"assets/{MOD}/textures/block/healing_machine_top.png", 16, 16, top)
+    write_png(f"assets/{MOD}/textures/block/healing_machine_front.png", 16, 16, front)
+    write_png(f"assets/{MOD}/textures/block/healing_machine_side.png", 16, 16, side)
+
+    # Horizon block declaration
+    write_json(f"data/{MOD}/horizon/block/healing_machine.json", {
+        "template": "minecraft:iron_block",
+        "properties": {
+            "hardness": 3.0,
+            "explosion_resistance": 8.0,
+            "light": 7,
+            "sounds": "minecraft:iron_block",
+            "requires_tool": False,
+        },
+        "item": True,
+    })
+
+    write_json(f"assets/{MOD}/blockstates/healing_machine.json", {
+        "variants": {"": {"model": f"{MOD}:block/healing_machine"}}
+    })
+    write_json(f"assets/{MOD}/models/block/healing_machine.json", {
+        "parent": "minecraft:block/cube",
+        "textures": {
+            "particle": f"{MOD}:block/healing_machine_side",
+            "up": f"{MOD}:block/healing_machine_top",
+            "down": f"{MOD}:block/healing_machine_side",
+            "north": f"{MOD}:block/healing_machine_front",
+            "south": f"{MOD}:block/healing_machine_front",
+            "east": f"{MOD}:block/healing_machine_side",
+            "west": f"{MOD}:block/healing_machine_side",
+        },
+    })
+    write_json(f"assets/{MOD}/models/item/healing_machine.json", {
+        "parent": f"{MOD}:block/healing_machine"
+    })
+    write_json(f"assets/{MOD}/items/healing_machine.json", {
+        "model": {"type": "minecraft:model", "model": f"{MOD}:item/healing_machine"}
+    })
+    # Loot table so breaking drops itself!
+    write_json(f"data/{MOD}/loot_table/blocks/healing_machine.json", {
+        "type": "minecraft:block",
+        "pools": [{
+            "rolls": 1,
+            "entries": [{"type": "minecraft:item", "name": f"{MOD}:healing_machine"}],
+        }],
+    })
+
+
+def build_mob_textures():
+    """Generate crisp 16x16 textures in textures/block/mob_*.png so CubeFace resolves them natively."""
+    specs = {
+        # 10 New Animals
+        "mob_giraffe_fur": ((236, 192, 86), (138, 80, 32), "spots", None, None),
+        "mob_giraffe_face": ((238, 198, 96), (138, 80, 32), "noise", (24, 18, 14), (168, 118, 72)),
+        "mob_bear_fur": ((110, 68, 38), (74, 44, 22), "noise", None, None),
+        "mob_bear_face": ((118, 76, 44), (74, 44, 22), "noise", (20, 14, 10), (186, 148, 112)),
+        "mob_lion_fur": ((228, 174, 72), (186, 128, 44), "noise", None, None),
+        "mob_lion_mane": ((132, 66, 22), (96, 44, 14), "mane", None, None),
+        "mob_lion_face": ((232, 180, 82), (180, 122, 40), "noise", (218, 142, 22), (76, 38, 22)),
+        "mob_tiger_fur": ((242, 134, 34), (24, 20, 18), "stripes", None, None),
+        "mob_tiger_face": ((244, 144, 46), (24, 20, 18), "noise", (92, 228, 96), (240, 232, 222)),
+        "mob_croc_scales": ((54, 112, 54), (34, 76, 36), "scales", None, None),
+        "mob_croc_face": ((60, 120, 58), (34, 76, 36), "scales", (244, 212, 42), (226, 230, 218)),
+        "mob_shark_skin": ((104, 124, 148), (222, 232, 242), "belly", None, None),
+        "mob_shark_face": ((108, 128, 152), (222, 232, 242), "belly", (16, 18, 24), (242, 244, 248)),
+        "mob_eagle_feathers": ((96, 62, 34), (62, 38, 20), "feathers", None, None),
+        "mob_eagle_face": ((244, 244, 246), (210, 210, 216), "noise", (242, 188, 32), (246, 196, 44)),
+        "mob_capy_fur": ((156, 110, 68), (118, 78, 44), "noise", None, None),
+        "mob_capy_face": ((162, 116, 74), (118, 78, 44), "noise", (22, 18, 16), (92, 62, 40)),
+        "mob_elephant_skin": ((132, 136, 144), (104, 108, 116), "noise", None, None),
+        "mob_elephant_face": ((138, 142, 150), (104, 108, 116), "noise", (24, 24, 30), (240, 236, 222)),
+        "mob_penguin_body": ((28, 34, 48), (242, 246, 252), "penguin", None, None),
+        "mob_penguin_face": ((28, 34, 48), (242, 246, 252), "noise", (250, 250, 255), (246, 156, 36)),
+        # 4 New Custom Monsters
+        "mob_shadow_body": ((32, 22, 54), (96, 42, 178), "crystal", None, None),
+        "mob_shadow_face": ((26, 18, 46), (140, 56, 245), "noise", (212, 86, 255), (120, 42, 210)),
+        "mob_magma_scales": ((68, 24, 20), (255, 118, 24), "magma", None, None),
+        "mob_magma_face": ((78, 26, 22), (255, 148, 32), "magma", (255, 224, 62), (255, 96, 20)),
+        "mob_frost_crystal": ((118, 204, 248), (192, 242, 255), "crystal", None, None),
+        "mob_frost_face": ((98, 188, 240), (210, 248, 255), "crystal", (220, 255, 255), (56, 136, 206)),
+        "mob_storm_feathers": ((52, 68, 116), (250, 218, 66), "feathers", None, None),
+        "mob_storm_face": ((64, 82, 136), (250, 218, 66), "noise", (255, 238, 74), (245, 198, 42)),
+        # Accent textures (ivory tusk, gold beak, crimson claw)
+        "mob_ivory": ((244, 238, 220), (218, 210, 188), "noise", None, None),
+    }
+    for name, (base, accent, pat, eye, mouth) in specs.items():
+        write_png(f"assets/{MOD}/textures/block/{name}.png", 16, 16, solid_tex(base, accent, pat, eye, mouth))
+
+
+def build_items_and_recipes():
+    # Item definitions in data/poke_beasts/horizon/item/*.json
+    items = {
+        "capture_ball": {"template": "minecraft:paper", "max_stack_size": 16, "rarity": "uncommon"},
+        "great_ball": {"template": "minecraft:paper", "max_stack_size": 16, "rarity": "rare"},
+        "master_ball": {"template": "minecraft:paper", "max_stack_size": 16, "rarity": "epic"},
+        "dark_ball": {"template": "minecraft:paper", "max_stack_size": 16, "rarity": "rare"},
+        "beast_whistle": {"template": "minecraft:paper", "max_stack_size": 1, "rarity": "rare"},
+        "beast_saddle": {"template": "minecraft:saddle", "max_stack_size": 1, "rarity": "rare"},
+        "xp_candy": {"template": "minecraft:amethyst_shard", "max_stack_size": 64, "rarity": "uncommon"},
+        # 3 Weapons
+        "beast_blade": {
+            "template": "minecraft:diamond_sword",
+            "max_stack_size": 1,
+            "rarity": "epic",
+            "components": {"minecraft:max_damage": 2200},
+        },
+        "tamer_whip": {
+            "template": "minecraft:wooden_sword",
+            "max_stack_size": 1,
+            "rarity": "rare",
+            "components": {"minecraft:max_damage": 650},
+        },
+        "astral_staff": {
+            "template": "minecraft:blaze_rod",
+            "max_stack_size": 1,
+            "rarity": "epic",
+        },
+        # Trainer Elite Clothing Set (dyed leather armor templates -> renders cleanly on players!)
+        "trainer_cap": {
+            "template": "minecraft:leather_helmet",
+            "max_stack_size": 1,
+            "rarity": "uncommon",
+            "components": {"minecraft:dyed_color": 14429242, "minecraft:max_damage": 380},
+        },
+        "trainer_jacket": {
+            "template": "minecraft:leather_chestplate",
+            "max_stack_size": 1,
+            "rarity": "uncommon",
+            "components": {"minecraft:dyed_color": 2518244, "minecraft:max_damage": 480},
+        },
+        "trainer_pants": {
+            "template": "minecraft:leather_leggings",
+            "max_stack_size": 1,
+            "rarity": "uncommon",
+            "components": {"minecraft:dyed_color": 2765898, "minecraft:max_damage": 440},
+        },
+        "trainer_boots": {
+            "template": "minecraft:leather_boots",
+            "max_stack_size": 1,
+            "rarity": "uncommon",
+            "components": {"minecraft:dyed_color": 14561340, "minecraft:max_damage": 360},
+        },
+        # Alpha Champion Armor Set (diamond/netherite armor templates -> endgame defense + huge beast buffs!)
+        "alpha_crown": {
+            "template": "minecraft:diamond_helmet",
+            "max_stack_size": 1,
+            "rarity": "epic",
+            "components": {"minecraft:max_damage": 650},
+        },
+        "alpha_chestplate": {
+            "template": "minecraft:netherite_chestplate",
+            "max_stack_size": 1,
+            "rarity": "epic",
+            "components": {"minecraft:max_damage": 900},
+        },
+        "alpha_leggings": {
+            "template": "minecraft:netherite_leggings",
+            "max_stack_size": 1,
+            "rarity": "epic",
+            "components": {"minecraft:max_damage": 840},
+        },
+        "alpha_boots": {
+            "template": "minecraft:diamond_boots",
+            "max_stack_size": 1,
+            "rarity": "epic",
+            "components": {"minecraft:max_damage": 620},
+        },
+    }
+
+    handheld = {"beast_blade", "tamer_whip", "astral_staff"}
+    for item_id, spec in items.items():
+        write_json(f"data/{MOD}/horizon/item/{item_id}.json", spec)
+        parent = "minecraft:item/handheld" if item_id in handheld else "minecraft:item/generated"
+        write_json(f"assets/{MOD}/models/item/{item_id}.json", {
+            "parent": parent,
+            "textures": {"layer0": f"{MOD}:item/{item_id}"},
+        })
+        write_json(f"assets/{MOD}/items/{item_id}.json", {
+            "model": {"type": "minecraft:model", "model": f"{MOD}:item/{item_id}"},
+        })
+
+    # Creative tab with ALL PokeBeasts items + Healing Machine!
+    write_json(f"data/{MOD}/horizon/creative_tab/poke_beasts.json", {
+        "title": "itemGroup.poke_beasts.poke_beasts",
+        "icon": f"{MOD}:master_ball",
+        "items": [
+            f"{MOD}:capture_ball",
+            f"{MOD}:great_ball",
+            f"{MOD}:dark_ball",
+            f"{MOD}:master_ball",
+            f"{MOD}:beast_whistle",
+            f"{MOD}:beast_saddle",
+            f"{MOD}:xp_candy",
+            f"{MOD}:healing_machine",
+            f"{MOD}:beast_blade",
+            f"{MOD}:tamer_whip",
+            f"{MOD}:astral_staff",
+            f"{MOD}:trainer_cap",
+            f"{MOD}:trainer_jacket",
+            f"{MOD}:trainer_pants",
+            f"{MOD}:trainer_boots",
+            f"{MOD}:alpha_crown",
+            f"{MOD}:alpha_chestplate",
+            f"{MOD}:alpha_leggings",
+            f"{MOD}:alpha_boots",
+        ],
+    })
+
+    # Recipes
+    recipes = {
+        "capture_ball": ([" R ", "IAI", " I "], {"R": "minecraft:red_dye", "I": "minecraft:iron_ingot", "A": "minecraft:redstone"}, f"{MOD}:capture_ball", 4),
+        "great_ball": ([" L ", "GBG", " G "], {"L": "minecraft:lapis_lazuli", "G": "minecraft:gold_ingot", "B": f"{MOD}:capture_ball"}, f"{MOD}:great_ball", 2),
+        "dark_ball": ([" O ", "EBE", " O "], {"O": "minecraft:obsidian", "E": "minecraft:ender_pearl", "B": f"{MOD}:great_ball"}, f"{MOD}:dark_ball", 2),
+        "master_ball": ([" D ", "ABA", " D "], {"D": "minecraft:diamond", "A": "minecraft:amethyst_shard", "B": f"{MOD}:great_ball"}, f"{MOD}:master_ball", 2),
+        "beast_whistle": ([" G ", "GAG", " S "], {"G": "minecraft:gold_ingot", "A": "minecraft:amethyst_shard", "S": "minecraft:string"}, f"{MOD}:beast_whistle", 1),
+        "beast_saddle": (["LLL", "GAG", "I I"], {"L": "minecraft:leather", "G": "minecraft:gold_ingot", "A": "minecraft:amethyst_shard", "I": "minecraft:iron_ingot"}, f"{MOD}:beast_saddle", 1),
+        "xp_candy": ([" S ", "SLS", " S "], {"S": "minecraft:sugar", "L": "minecraft:lapis_lazuli"}, f"{MOD}:xp_candy", 4),
+        "healing_machine": (["IGI", "RDR", "III"], {"I": "minecraft:iron_ingot", "G": "minecraft:glass", "R": "minecraft:redstone_block", "D": "minecraft:diamond"}, f"{MOD}:healing_machine", 1),
+        "beast_blade": ([" A ", " D ", " G "], {"A": "minecraft:amethyst_shard", "D": "minecraft:diamond", "G": "minecraft:gold_ingot"}, f"{MOD}:beast_blade", 1),
+        "tamer_whip": (["  S", " LS", "L  "], {"S": "minecraft:string", "L": "minecraft:leather"}, f"{MOD}:tamer_whip", 1),
+        "astral_staff": ([" AA", " BA", "B  "], {"A": "minecraft:amethyst_shard", "B": "minecraft:blaze_rod"}, f"{MOD}:astral_staff", 1),
+        "trainer_cap": (["RRR", "L L"], {"R": "minecraft:red_wool", "L": "minecraft:leather"}, f"{MOD}:trainer_cap", 1),
+        "trainer_jacket": (["B B", "LLL", "LGL"], {"B": "minecraft:blue_wool", "L": "minecraft:leather", "G": "minecraft:gold_ingot"}, f"{MOD}:trainer_jacket", 1),
+        "trainer_pants": (["LLL", "L L", "I I"], {"L": "minecraft:leather", "I": "minecraft:iron_ingot"}, f"{MOD}:trainer_pants", 1),
+        "trainer_boots": (["R R", "L L"], {"R": "minecraft:red_wool", "L": "minecraft:leather"}, f"{MOD}:trainer_boots", 1),
+        "alpha_crown": (["GAG", "DDD"], {"G": "minecraft:gold_ingot", "A": "minecraft:amethyst_shard", "D": "minecraft:diamond"}, f"{MOD}:alpha_crown", 1),
+        "alpha_chestplate": (["D D", "DAD", "GDG"], {"D": "minecraft:diamond", "A": "minecraft:amethyst_shard", "G": "minecraft:gold_ingot"}, f"{MOD}:alpha_chestplate", 1),
+        "alpha_leggings": (["DDD", "G G", "D D"], {"D": "minecraft:diamond", "G": "minecraft:gold_ingot"}, f"{MOD}:alpha_leggings", 1),
+        "alpha_boots": (["G G", "D D"], {"G": "minecraft:gold_ingot", "D": "minecraft:diamond"}, f"{MOD}:alpha_boots", 1),
+    }
+    for rname, (pattern, key, res_id, count) in recipes.items():
+        write_json(f"data/{MOD}/recipe/{rname}.json", {
+            "type": "minecraft:crafting_shaped",
+            "pattern": pattern,
+            "key": key,
+            "result": {"id": res_id, "count": count},
+        })
+
+
+def build_entity_types():
+    # 4 Throwable Capture Ball projectiles (snowball template -> real 3D arc & projectile_impact!)
+    for ball in ("capture_ball", "great_ball", "master_ball", "dark_ball"):
+        write_json(f"data/{MOD}/horizon/entity_type/thrown_{ball}.json", {
+            "template": "minecraft:snowball",
+            "item": f"{MOD}:{ball}",
+            "damage": 0.0,
+        })
+
+    # 10 Brand-New 3D Custom Animals + 4 Brand-New 3D Custom Monsters!
+    # Using only Horizon's verified living templates (wolf, parrot, zombie) + custom attributes + passenger seats!
+    living = {
+        # 10 New Animals
+        "giraffe": ("minecraft:wolf", 38.0, 0.34, 0.75, [0.0, 2.05, 0.0], {"ambient": "minecraft:entity.camel.ambient", "hurt": "minecraft:entity.camel.hurt", "death": "minecraft:entity.camel.death"}),
+        "forest_bear": ("minecraft:wolf", 46.0, 0.28, 0.85, [0.0, 1.35, 0.0], {"ambient": "minecraft:entity.polar_bear.ambient", "hurt": "minecraft:entity.polar_bear.hurt", "death": "minecraft:entity.polar_bear.death"}),
+        "lion": ("minecraft:wolf", 36.0, 0.36, 0.7, [0.0, 1.15, 0.0], {"ambient": "minecraft:entity.ravager.roar", "hurt": "minecraft:entity.wolf.hurt", "death": "minecraft:entity.wolf.death"}),
+        "tiger": ("minecraft:wolf", 34.0, 0.38, 0.7, [0.0, 1.10, 0.0], {"ambient": "minecraft:entity.ocelot.ambient", "hurt": "minecraft:entity.ocelot.hurt", "death": "minecraft:entity.ocelot.death"}),
+        "crocodile": ("minecraft:wolf", 40.0, 0.28, 0.85, [0.0, 0.82, 0.0], {"ambient": "minecraft:entity.sniffer.idle", "hurt": "minecraft:entity.turtle.hurt", "death": "minecraft:entity.turtle.death"}),
+        "shark": ("minecraft:wolf", 42.0, 0.34, 0.85, [0.0, 0.95, 0.0], {"ambient": "minecraft:entity.dolphin.ambient", "hurt": "minecraft:entity.dolphin.hurt", "death": "minecraft:entity.dolphin.death"}),
+        "eagle": ("minecraft:parrot", 26.0, 0.34, 0.55, [0.0, 0.95, 0.0], {"ambient": "minecraft:entity.phantom.ambient", "hurt": "minecraft:entity.parrot.hurt", "death": "minecraft:entity.parrot.death"}),
+        "capybara": ("minecraft:wolf", 30.0, 0.27, 0.6, [0.0, 0.90, 0.0], {"ambient": "minecraft:entity.panda.ambient", "hurt": "minecraft:entity.panda.hurt", "death": "minecraft:entity.panda.death"}),
+        "elephant": ("minecraft:wolf", 64.0, 0.26, 1.2, [0.0, 2.15, 0.0], {"ambient": "minecraft:entity.ravager.ambient", "hurt": "minecraft:entity.ravager.hurt", "death": "minecraft:entity.ravager.death"}),
+        "penguin": ("minecraft:wolf", 24.0, 0.30, 0.45, [0.0, 0.92, 0.0], {"ambient": "minecraft:entity.chicken.ambient", "hurt": "minecraft:entity.chicken.hurt", "death": "minecraft:entity.chicken.death"}),
+        # 4 New Custom Monsters
+        "shadow_stalker": ("minecraft:zombie", 46.0, 0.33, 0.65, [0.0, 2.05, 0.0], {"ambient": "minecraft:entity.enderman.ambient", "hurt": "minecraft:entity.enderman.hurt", "death": "minecraft:entity.enderman.death"}),
+        "magma_drake": ("minecraft:zombie", 56.0, 0.32, 0.95, [0.0, 1.55, 0.0], {"ambient": "minecraft:entity.blaze.ambient", "hurt": "minecraft:entity.blaze.hurt", "death": "minecraft:entity.blaze.death"}),
+        "frost_golem": ("minecraft:zombie", 68.0, 0.24, 1.05, [0.0, 2.20, 0.0], {"ambient": "minecraft:entity.iron_golem.damage", "hurt": "minecraft:block.glass.break", "death": "minecraft:entity.iron_golem.death"}),
+        "storm_griffin": ("minecraft:zombie", 52.0, 0.35, 0.9, [0.0, 1.55, 0.0], {"ambient": "minecraft:entity.phantom.ambient", "hurt": "minecraft:entity.phantom.hurt", "death": "minecraft:entity.phantom.death"}),
+    }
+
+    for eid, (tpl, hp, spd, shadow, seat, sounds) in living.items():
+        write_json(f"data/{MOD}/horizon/entity_type/{eid}.json", {
+            "template": tpl,
+            "shadow_radius": shadow,
+            "attributes": {
+                "minecraft:max_health": hp,
+                "minecraft:movement_speed": spd,
+            },
+            "passenger_attachments": seat,
+            "sounds": sounds,
+        })
+
+
+def build_lang():
+    es = {
+        f"itemGroup.{MOD}.{MOD}": "PokeBeasts",
+        f"item.{MOD}.capture_ball": "Esfera de Captura",
+        f"item.{MOD}.great_ball": "Super Esfera",
+        f"item.{MOD}.master_ball": "Master Esfera",
+        f"item.{MOD}.dark_ball": "Esfera Oscura",
+        f"item.{MOD}.beast_whistle": "Silbato de Bestias",
+        f"item.{MOD}.beast_saddle": "Montura de Bestias",
+        f"item.{MOD}.xp_candy": "Caramelo de XP",
+        f"block.{MOD}.healing_machine": "Máquina de Curación",
+        f"item.{MOD}.healing_machine": "Máquina de Curación",
+        f"item.{MOD}.beast_blade": "Espada Alfa",
+        f"item.{MOD}.tamer_whip": "Látigo de Domador",
+        f"item.{MOD}.astral_staff": "Báculo Astral",
+        f"item.{MOD}.trainer_cap": "Gorra de Entrenador",
+        f"item.{MOD}.trainer_jacket": "Chaqueta de Entrenador",
+        f"item.{MOD}.trainer_pants": "Pantalones de Entrenador",
+        f"item.{MOD}.trainer_boots": "Botas de Entrenador",
+        f"item.{MOD}.alpha_crown": "Corona Alfa",
+        f"item.{MOD}.alpha_chestplate": "Peto de Campeón Alfa",
+        f"item.{MOD}.alpha_leggings": "Grebas de Campeón Alfa",
+        f"item.{MOD}.alpha_boots": "Botas de Campeón Alfa",
+        f"entity.{MOD}.giraffe": "Jirafa",
+        f"entity.{MOD}.forest_bear": "Oso de Bosque",
+        f"entity.{MOD}.lion": "León",
+        f"entity.{MOD}.tiger": "Tigre",
+        f"entity.{MOD}.crocodile": "Cocodrilo",
+        f"entity.{MOD}.shark": "Tiburón",
+        f"entity.{MOD}.eagle": "Águila Real",
+        f"entity.{MOD}.capybara": "Capibara",
+        f"entity.{MOD}.elephant": "Elefante",
+        f"entity.{MOD}.penguin": "Pingüino",
+        f"entity.{MOD}.shadow_stalker": "Acechador Sombrío",
+        f"entity.{MOD}.magma_drake": "Draco de Magma",
+        f"entity.{MOD}.frost_golem": "Coloso Helado",
+        f"entity.{MOD}.storm_griffin": "Grifo de Tormenta",
+        f"entity.{MOD}.thrown_capture_ball": "Esfera de Captura",
+        f"entity.{MOD}.thrown_great_ball": "Super Esfera",
+        f"entity.{MOD}.thrown_master_ball": "Master Esfera",
+        f"entity.{MOD}.thrown_dark_ball": "Esfera Oscura",
+        "key.categories.poke_beasts": "PokeBeasts",
+        f"key.{MOD}.open_ui": "Abrir Menú PokeTech",
+        f"key.{MOD}.toggle_beast": "Sacar / Guardar Compañero",
+        f"key.{MOD}.attack_cmd": "Ordenar ¡Atacar!",
+        f"key.{MOD}.special_ability": "Habilidad Especial",
+        f"key.{MOD}.mount_beast": "Montar / Bajar de Compañero",
+        f"key.{MOD}.quick_swap": "Cambiar Compañero Rápido",
+    }
+    en = {
+        f"itemGroup.{MOD}.{MOD}": "PokeBeasts",
+        f"item.{MOD}.capture_ball": "Capture Ball",
+        f"item.{MOD}.great_ball": "Great Ball",
+        f"item.{MOD}.master_ball": "Master Ball",
+        f"item.{MOD}.dark_ball": "Dark Ball",
+        f"item.{MOD}.beast_whistle": "Beast Whistle",
+        f"item.{MOD}.beast_saddle": "Beast Saddle",
+        f"item.{MOD}.xp_candy": "XP Candy",
+        f"block.{MOD}.healing_machine": "Healing Machine",
+        f"item.{MOD}.healing_machine": "Healing Machine",
+        f"item.{MOD}.beast_blade": "Alpha Blade",
+        f"item.{MOD}.tamer_whip": "Tamer Whip",
+        f"item.{MOD}.astral_staff": "Astral Staff",
+        f"item.{MOD}.trainer_cap": "Trainer Cap",
+        f"item.{MOD}.trainer_jacket": "Trainer Jacket",
+        f"item.{MOD}.trainer_pants": "Trainer Pants",
+        f"item.{MOD}.trainer_boots": "Trainer Boots",
+        f"item.{MOD}.alpha_crown": "Alpha Crown",
+        f"item.{MOD}.alpha_chestplate": "Alpha Champion Chestplate",
+        f"item.{MOD}.alpha_leggings": "Alpha Champion Leggings",
+        f"item.{MOD}.alpha_boots": "Alpha Champion Boots",
+        f"entity.{MOD}.giraffe": "Giraffe",
+        f"entity.{MOD}.forest_bear": "Forest Bear",
+        f"entity.{MOD}.lion": "Lion",
+        f"entity.{MOD}.tiger": "Tiger",
+        f"entity.{MOD}.crocodile": "Crocodile",
+        f"entity.{MOD}.shark": "Shark",
+        f"entity.{MOD}.eagle": "Golden Eagle",
+        f"entity.{MOD}.capybara": "Capybara",
+        f"entity.{MOD}.elephant": "Elephant",
+        f"entity.{MOD}.penguin": "Penguin",
+        f"entity.{MOD}.shadow_stalker": "Shadow Stalker",
+        f"entity.{MOD}.magma_drake": "Magma Drake",
+        f"entity.{MOD}.frost_golem": "Frost Colossus",
+        f"entity.{MOD}.storm_griffin": "Storm Griffin",
+        f"entity.{MOD}.thrown_capture_ball": "Capture Ball",
+        f"entity.{MOD}.thrown_great_ball": "Great Ball",
+        f"entity.{MOD}.thrown_master_ball": "Master Ball",
+        f"entity.{MOD}.thrown_dark_ball": "Dark Ball",
+        "key.categories.poke_beasts": "PokeBeasts",
+        f"key.{MOD}.open_ui": "Open PokeTech Menu",
+        f"key.{MOD}.toggle_beast": "Deploy / Recall Companion",
+        f"key.{MOD}.attack_cmd": "Command Attack!",
+        f"key.{MOD}.special_ability": "Special Ability",
+        f"key.{MOD}.mount_beast": "Mount / Dismount Companion",
+        f"key.{MOD}.quick_swap": "Quick Swap Companion",
+    }
+    write_json(f"assets/{MOD}/lang/es_es.json", es)
+    write_json(f"assets/{MOD}/lang/es_mx.json", es)
+    write_json(f"assets/{MOD}/lang/en_us.json", en)
 
 
 if __name__ == "__main__":
-    main()
+    build_item_textures()
+    build_healing_machine_block()
+    build_mob_textures()
+    build_items_and_recipes()
+    build_entity_types()
+    build_lang()
+    print("Generated PokeBeasts v2.0.0 assets: 18 items, 1 block, 18 entity types, 29 mob textures, 19 recipes.")

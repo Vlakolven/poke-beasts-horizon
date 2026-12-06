@@ -1,0 +1,16 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    " S ",
+    "SLS",
+    " S "
+  ],
+  "key": {
+    "S": "minecraft:sugar",
+    "L": "minecraft:lapis_lazuli"
+  },
+  "result": {
+    "id": "poke_beasts:xp_candy",
+    "count": 4
+  }
+}

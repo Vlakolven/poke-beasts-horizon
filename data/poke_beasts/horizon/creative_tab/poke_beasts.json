@@ -1,0 +1,25 @@
+{
+  "title": "itemGroup.poke_beasts.poke_beasts",
+  "icon": "poke_beasts:master_ball",
+  "items": [
+    "poke_beasts:capture_ball",
+    "poke_beasts:great_ball",
+    "poke_beasts:dark_ball",
+    "poke_beasts:master_ball",
+    "poke_beasts:beast_whistle",
+    "poke_beasts:beast_saddle",
+    "poke_beasts:xp_candy",
+    "poke_beasts:healing_machine",
+    "poke_beasts:beast_blade",
+    "poke_beasts:tamer_whip",
+    "poke_beasts:astral_staff",
+    "poke_beasts:trainer_cap",
+    "poke_beasts:trainer_jacket",
+    "poke_beasts:trainer_pants",
+    "poke_beasts:trainer_boots",
+    "poke_beasts:alpha_crown",
+    "poke_beasts:alpha_chestplate",
+    "poke_beasts:alpha_leggings",
+    "poke_beasts:alpha_boots"
+  ]
+}

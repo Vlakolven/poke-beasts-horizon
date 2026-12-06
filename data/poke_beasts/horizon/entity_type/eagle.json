@@ -1,0 +1,18 @@
+{
+  "template": "minecraft:parrot",
+  "shadow_radius": 0.55,
+  "attributes": {
+    "minecraft:max_health": 26.0,
+    "minecraft:movement_speed": 0.34
+  },
+  "passenger_attachments": [
+    0.0,
+    0.95,
+    0.0
+  ],
+  "sounds": {
+    "ambient": "minecraft:entity.phantom.ambient",
+    "hurt": "minecraft:entity.parrot.hurt",
+    "death": "minecraft:entity.parrot.death"
+  }
+}

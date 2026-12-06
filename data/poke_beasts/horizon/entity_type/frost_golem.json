@@ -1,0 +1,18 @@
+{
+  "template": "minecraft:zombie",
+  "shadow_radius": 1.05,
+  "attributes": {
+    "minecraft:max_health": 68.0,
+    "minecraft:movement_speed": 0.24
+  },
+  "passenger_attachments": [
+    0.0,
+    2.2,
+    0.0
+  ],
+  "sounds": {
+    "ambient": "minecraft:entity.iron_golem.damage",
+    "hurt": "minecraft:block.glass.break",
+    "death": "minecraft:entity.iron_golem.death"
+  }
+}

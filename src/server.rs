@@ -1,0 +1,3165 @@
+//! Authoritative server engine for PokeBeasts v2.0:
+//! - Throwable capture balls + HP-based capture math + 3-shake animation
+//! - 76+ species AI, 12 special abilities, elemental chart, Alpha/Legendary ascension
+//! - Hostile mobs actively target beasts + dynamic wild level scaling + wild monster abilities
+//! - Ground / Aquatic / Flying mount steering
+//! - Custom Healing Machine block (ONLY heals main party 1..6, never PC box)
+//! - Nightfall multiplayer cinematic trigger
+//! - Custom weapons, Trainer & Alpha armor buffs, Trade, Friendly 1v1 Duels, Wildlife Spawner
+//! - Auto-recall on disconnect (NO automatic lava rescue, per user request).
+
+use std::collections::{HashMap, HashSet};
+use std::sync::{Mutex, OnceLock};
+
+use mod_api::{
+    ActiveEffect, BlockKey, Compound, ConfigPath, EffectKey, EntityRef, EquipmentSlot, Hand,
+    ItemKey, ItemStack, LevelRef, LivingRef, MobRef, ParticleKey, ParticleOptions, PayloadBytes,
+    PayloadId, PlayerRef, Registrar, ServerHost, SoundSource, SpawnReason, Tag, Text,
+};
+
+use crate::model::{
+    parse_bestiary, serialize_bestiary, BeastEntry, BeastOrder, ServerConfig, TrainerBuffs,
+    MAX_LEVEL, MAX_PARTY, MAX_PC,
+};
+use crate::net::{
+    decode_mount_input, encode_nearby_bars, encode_nightfall, encode_sync_full, encode_toast,
+    get_str, BarRelation, NearbyBarInfo, NightfallPacket, PeerSummary, SyncFullPacket, MFLAG_BACK,
+    MFLAG_FWD, MFLAG_JUMP, MFLAG_LEFT, MFLAG_RIGHT, MFLAG_SNEAK, MFLAG_SPRINT, OP_ACCEPT_DUEL,
+    OP_ACCEPT_TRADE, OP_ATTACK_LOOK, OP_CHALLENGE_DUEL, OP_DECLINE_DUEL, OP_DECLINE_TRADE,
+    OP_HEAL_MACHINE_START, OP_MOUNT_INPUT, OP_MOVE_FROM_PC, OP_MOVE_TO_PC, OP_PROPOSE_TRADE,
+    OP_RELEASE, OP_RENAME_BEAST, OP_REQUEST_SYNC, OP_SET_ORDER, OP_SWAP_PARTY, OP_TOGGLE_DEPLOY,
+    OP_TOGGLE_MOUNT, OP_USE_SPECIAL, PAYLOAD_S2C, S2C_HEAL_PROGRESS, S2C_OPEN_HEAL_MACHINE,
+};
+use crate::species::{
+    compute_catch_chance, element_of, find_species, is_hostile_mob, MountKind, Nature,
+    SpecialAbility,
+};
+
+#[derive(Clone, Copy)]
+pub struct ModKeys {
+    pub capture_ball: ItemKey,
+    pub great_ball: ItemKey,
+    pub master_ball: ItemKey,
+    pub dark_ball: ItemKey,
+    pub whistle: ItemKey,
+    pub saddle: ItemKey,
+    pub xp_candy: ItemKey,
+    pub healing_machine_item: ItemKey,
+    pub healing_machine_block: BlockKey,
+    pub beast_blade: ItemKey,
+    pub tamer_whip: ItemKey,
+    pub astral_staff: ItemKey,
+    pub trainer_cap: ItemKey,
+    pub trainer_jacket: ItemKey,
+    pub trainer_pants: ItemKey,
+    pub trainer_boots: ItemKey,
+    pub alpha_crown: ItemKey,
+    pub alpha_chestplate: ItemKey,
+    pub alpha_leggings: ItemKey,
+    pub alpha_boots: ItemKey,
+    // Particles & Effects
+    pub p_heart: ParticleKey,
+    pub p_crit: ParticleKey,
+    pub p_happy: ParticleKey,
+    pub p_end_rod: ParticleKey,
+    pub p_flame: ParticleKey,
+    pub p_snow: ParticleKey,
+    pub p_witch: ParticleKey,
+    pub p_cloud: ParticleKey,
+    pub e_speed: Option<EffectKey>,
+    pub e_strength: Option<EffectKey>,
+    pub e_resistance: Option<EffectKey>,
+    pub e_slowness: Option<EffectKey>,
+    pub e_poison: Option<EffectKey>,
+    pub e_blindness: Option<EffectKey>,
+    pub e_fire_res: Option<EffectKey>,
+}
+
+pub static KEYS: OnceLock<ModKeys> = OnceLock::new();
+
+pub fn init_keys_from_registrar(r: &mut dyn Registrar) {
+    let _ = KEYS.set(ModKeys {
+        capture_ball: r.item_key("poke_beasts:capture_ball"),
+        great_ball: r.item_key("poke_beasts:great_ball"),
+        master_ball: r.item_key("poke_beasts:master_ball"),
+        dark_ball: r.item_key("poke_beasts:dark_ball"),
+        whistle: r.item_key("poke_beasts:beast_whistle"),
+        saddle: r.item_key("poke_beasts:beast_saddle"),
+        xp_candy: r.item_key("poke_beasts:xp_candy"),
+        healing_machine_item: r.item_key("poke_beasts:healing_machine"),
+        healing_machine_block: r.block_key("poke_beasts:healing_machine"),
+        beast_blade: r.item_key("poke_beasts:beast_blade"),
+        tamer_whip: r.item_key("poke_beasts:tamer_whip"),
+        astral_staff: r.item_key("poke_beasts:astral_staff"),
+        trainer_cap: r.item_key("poke_beasts:trainer_cap"),
+        trainer_jacket: r.item_key("poke_beasts:trainer_jacket"),
+        trainer_pants: r.item_key("poke_beasts:trainer_pants"),
+        trainer_boots: r.item_key("poke_beasts:trainer_boots"),
+        alpha_crown: r.item_key("poke_beasts:alpha_crown"),
+        alpha_chestplate: r.item_key("poke_beasts:alpha_chestplate"),
+        alpha_leggings: r.item_key("poke_beasts:alpha_leggings"),
+        alpha_boots: r.item_key("poke_beasts:alpha_boots"),
+        p_heart: r.particle_key("minecraft:heart"),
+        p_crit: r.particle_key("minecraft:crit"),
+        p_happy: r.particle_key("minecraft:happy_villager"),
+        p_end_rod: r.particle_key("minecraft:end_rod"),
+        p_flame: r.particle_key("minecraft:flame"),
+        p_snow: r.particle_key("minecraft:snowflake"),
+        p_witch: r.particle_key("minecraft:witch"),
+        p_cloud: r.particle_key("minecraft:cloud"),
+        e_speed: Some(r.effect_key("minecraft:speed")),
+        e_strength: Some(r.effect_key("minecraft:strength")),
+        e_resistance: Some(r.effect_key("minecraft:resistance")),
+        e_slowness: Some(r.effect_key("minecraft:slowness")),
+        e_poison: Some(r.effect_key("minecraft:poison")),
+        e_blindness: Some(r.effect_key("minecraft:blindness")),
+        e_fire_res: Some(r.effect_key("minecraft:fire_resistance")),
+    });
+}
+
+pub fn ball_kind_of(keys: &ModKeys, item: ItemKey) -> Option<u8> {
+    if item == keys.capture_ball {
+        Some(0)
+    } else if item == keys.great_ball {
+        Some(1)
+    } else if item == keys.master_ball {
+        Some(2)
+    } else if item == keys.dark_ball {
+        Some(3)
+    } else {
+        None
+    }
+}
+
+pub fn ball_kind_of_thrown(kind: &str) -> Option<u8> {
+    match kind {
+        "poke_beasts:thrown_capture_ball" => Some(0),
+        "poke_beasts:thrown_great_ball" => Some(1),
+        "poke_beasts:thrown_master_ball" => Some(2),
+        "poke_beasts:thrown_dark_ball" => Some(3),
+        _ => None,
+    }
+}
+
+#[derive(Clone)]
+pub struct ActiveBeast {
+    pub owner: u128,
+    pub slot: usize,
+    pub entity: EntityRef,
+    pub forced_target: Option<EntityRef>,
+    pub attack_cd: u8,
+    pub special_ready_tick: u64,
+    pub mounted: bool,
+}
+
+#[derive(Clone)]
+struct PendingCapture {
+    player: u128,
+    target_id: u32,
+    target: EntityRef,
+    ball_kind: u8,
+    chance: f32,
+    shakes_done: u8,
+    next_shake_tick: u64,
+}
+
+#[derive(Clone)]
+struct WildMobMeta {
+    level: u16,
+    next_ability_tick: u64,
+    alert_text: String,
+    alert_until: u64,
+    marked_until: u64, // Marked by Beast Blade (+25% beast damage)
+}
+
+#[derive(Clone)]
+struct HealingSession {
+    block_pos: [i32; 3],
+    dimension: String,
+    start_tick: u64,
+    duration: u64,
+}
+
+#[derive(Clone)]
+struct TradeOffer {
+    from: u128,
+    from_name: String,
+    from_slot: usize,
+    beast_name: String,
+    beast_level: u16,
+}
+
+#[derive(Clone)]
+struct ActiveDuel {
+    p1: u128,
+    p2: u128,
+    p1_name: String,
+    p2_name: String,
+}
+
+#[derive(Default)]
+pub struct ServerState {
+    pub parties: HashMap<u128, Vec<BeastEntry>>,
+    pub pcs: HashMap<u128, Vec<BeastEntry>>,
+    pub bestiaries: HashMap<u128, HashSet<String>>,
+    pub active: HashMap<u32, ActiveBeast>,
+    pub starters_given: HashSet<u128>,
+    pub starters_loaded: bool,
+    pub config: ServerConfig,
+    pub config_loaded: bool,
+    pub tick: u64,
+    pub rng_state: u64,
+    pending_captures: Vec<PendingCapture>,
+    wild_mobs: HashMap<u32, WildMobMeta>,
+    healing_sessions: HashMap<u128, HealingSession>,
+    pending_trades: HashMap<u128, TradeOffer>,   // key = recipient
+    pending_duels: HashMap<u128, (u128, String)>, // key = challenged -> (challenger, name)
+    active_duels: Vec<ActiveDuel>,
+    last_night_day: i64,
+    last_spawner_tick: u64,
+}
+
+static SERVER_STATE: OnceLock<Mutex<ServerState>> = OnceLock::new();
+
+pub fn state() -> &'static Mutex<ServerState> {
+    SERVER_STATE.get_or_init(|| {
+        let mut s = ServerState::default();
+        s.rng_state = 0x9E37_79B9_7F4A_7C15;
+        s.last_night_day = -1;
+        Mutex::new(s)
+    })
+}
+
+fn next_rand(st: &mut ServerState) -> u64 {
+    let mut x = st.rng_state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    st.rng_state = x;
+    x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    x ^ (x >> 31)
+}
+
+fn rand_f32(st: &mut ServerState) -> f32 {
+    ((next_rand(st) >> 40) as f32) / ((1u32 << 24) as f32)
+}
+
+// === Disk Persistence ===
+fn ensure_config_loaded(host: &dyn ServerHost) -> ServerConfig {
+    let mut st = state().lock().unwrap();
+    if st.config_loaded {
+        return st.config.clone();
+    }
+    st.config_loaded = true;
+    let path = ConfigPath::new("poke_beasts_config.toml").unwrap();
+    let cfg = match host.data_files().read(&path) {
+        Ok(bytes) => ServerConfig::parse_toml(&String::from_utf8_lossy(&bytes)),
+        _ => {
+            let def = ServerConfig::default();
+            let _ = host.data_files().write(&path, def.to_toml().as_bytes());
+            def
+        }
+    };
+    st.config = cfg.clone();
+    cfg
+}
+
+fn party_path(uuid: u128) -> Option<ConfigPath> {
+    ConfigPath::new(&format!("party_{uuid:032x}.txt")).ok()
+}
+
+fn pc_path(uuid: u128) -> Option<ConfigPath> {
+    ConfigPath::new(&format!("pc_{uuid:032x}.txt")).ok()
+}
+
+fn bestiary_path(uuid: u128) -> Option<ConfigPath> {
+    ConfigPath::new(&format!("bestiary_{uuid:032x}.txt")).ok()
+}
+
+fn load_list_disk(host: &dyn ServerHost, path: Option<ConfigPath>, limit: usize) -> Vec<BeastEntry> {
+    let Some(p) = path else { return Vec::new() };
+    let Ok(bytes) = host.data_files().read(&p) else {
+        return Vec::new();
+    };
+    String::from_utf8_lossy(&bytes)
+        .lines()
+        .filter_map(BeastEntry::parse_line)
+        .take(limit)
+        .collect()
+}
+
+fn save_list_disk(host: &dyn ServerHost, path: Option<ConfigPath>, list: &[BeastEntry]) {
+    let Some(p) = path else { return };
+    let body = list
+        .iter()
+        .map(BeastEntry::serialize_line)
+        .collect::<Vec<_>>()
+        .join("\n");
+    let _ = host.data_files().write(&p, body.as_bytes());
+}
+
+fn load_bestiary_disk(host: &dyn ServerHost, uuid: u128) -> HashSet<String> {
+    let Some(p) = bestiary_path(uuid) else {
+        return HashSet::new();
+    };
+    let Ok(bytes) = host.data_files().read(&p) else {
+        return HashSet::new();
+    };
+    parse_bestiary(&String::from_utf8_lossy(&bytes))
+}
+
+fn save_bestiary_disk(host: &dyn ServerHost, uuid: u128, set: &HashSet<String>) {
+    let Some(p) = bestiary_path(uuid) else { return };
+    let _ = host.data_files().write(&p, serialize_bestiary(set).as_bytes());
+}
+
+fn load_starters_disk(host: &dyn ServerHost) -> HashSet<u128> {
+    let mut set = HashSet::new();
+    if let Ok(p) = ConfigPath::new("starters.txt")
+        && let Ok(bytes) = host.data_files().read(&p)
+    {
+        for line in String::from_utf8_lossy(&bytes).lines() {
+            if let Ok(id) = u128::from_str_radix(line.trim(), 16) {
+                set.insert(id);
+            }
+        }
+    }
+    set
+}
+
+fn save_starters_disk(host: &dyn ServerHost, set: &HashSet<u128>) {
+    if let Ok(p) = ConfigPath::new("starters.txt") {
+        let body = set
+            .iter()
+            .map(|u| format!("{u:032x}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let _ = host.data_files().write(&p, body.as_bytes());
+    }
+}
+
+fn ensure_player_loaded(host: &dyn ServerHost, st: &mut ServerState, uuid: u128) {
+    if !st.parties.contains_key(&uuid) {
+        let p = load_list_disk(host, party_path(uuid), MAX_PARTY);
+        st.parties.insert(uuid, p);
+    }
+    if !st.pcs.contains_key(&uuid) {
+        let pc = load_list_disk(host, pc_path(uuid), MAX_PC);
+        st.pcs.insert(uuid, pc);
+    }
+    if !st.bestiaries.contains_key(&uuid) {
+        let mut b = load_bestiary_disk(host, uuid);
+        if let Some(party) = st.parties.get(&uuid) {
+            for e in party {
+                b.insert(e.kind.clone());
+            }
+        }
+        if let Some(pc) = st.pcs.get(&uuid) {
+            for e in pc {
+                b.insert(e.kind.clone());
+            }
+        }
+        st.bestiaries.insert(uuid, b);
+    }
+}
+
+pub fn compute_trainer_buffs(host: &dyn Host, player: PlayerRef) -> TrainerBuffs {
+    let mut b = TrainerBuffs::base();
+    let Some(keys) = KEYS.get() else { return b };
+    let liv = LivingRef::new(player.entity());
+
+    if let Some(head) = liv.equipment(host, EquipmentSlot::Head) {
+        let it = head.item();
+        if it == keys.trainer_cap {
+            b.catch_bonus += 0.15;
+            b.show_catch_pct = true;
+        } else if it == keys.alpha_crown {
+            b.catch_bonus += 0.10;
+            b.ability_mult += 0.25;
+            b.cd_mult *= 0.80;
+            b.show_catch_pct = true;
+        }
+    }
+    if let Some(chest) = liv.equipment(host, EquipmentSlot::Chest) {
+        let it = chest.item();
+        if it == keys.trainer_jacket {
+            b.hp_mult += 0.20;
+        } else if it == keys.alpha_chestplate {
+            b.hp_mult += 0.35;
+            b.dmg_mult += 0.35;
+        }
+    }
+    if let Some(legs) = liv.equipment(host, EquipmentSlot::Legs) {
+        let it = legs.item();
+        if it == keys.trainer_pants {
+            b.speed_mult += 0.20;
+        } else if it == keys.alpha_leggings {
+            b.speed_mult += 0.35;
+        }
+    }
+    if let Some(feet) = liv.equipment(host, EquipmentSlot::Feet) {
+        let it = feet.item();
+        if it == keys.trainer_boots {
+            b.xp_mult += 0.20;
+        } else if it == keys.alpha_boots {
+            b.xp_mult += 0.35;
+            b.resistance_aura = true;
+        }
+    }
+    b
+}
+
+pub fn look_direction(yaw_deg: f32, pitch_deg: f32) -> [f64; 3] {
+    let yaw = f64::from(yaw_deg).to_radians();
+    let pitch = f64::from(pitch_deg).to_radians();
+    let cos_p = pitch.cos();
+    [-yaw.sin() * cos_p, -pitch.sin(), yaw.cos() * cos_p]
+}
+
+pub fn dist_sq(a: [f64; 3], b: [f64; 3]) -> f64 {
+    let dx = a[0] - b[0];
+    let dy = a[1] - b[1];
+    let dz = a[2] - b[2];
+    dx * dx + dy * dy + dz * dz
+}
+
+fn send_toast(host: &mut dyn ServerHost, player: PlayerRef, color: u32, title: &str, subtitle: &str) {
+    let _ = player.send_payload(
+        host,
+        &PayloadId(PAYLOAD_S2C.into()),
+        PayloadBytes(encode_toast(color, title, subtitle)),
+    );
+}
+
+pub fn sync_player(host: &mut dyn ServerHost, player: PlayerRef) {
+    let uuid = player.uuid();
+    let buffs = compute_trainer_buffs(host, player);
+    let peers: Vec<String> = host
+        .players()
+        .server_players()
+        .into_iter()
+        .filter(|p| p.uuid() != uuid)
+        .filter_map(|p| p.name(host))
+        .collect();
+
+    let pkt = {
+        let mut st = state().lock().unwrap();
+        ensure_player_loaded(host, &mut st, uuid);
+        let now = st.tick;
+        let party = st.parties.get(&uuid).cloned().unwrap_or_default();
+        let pc = st.pcs.get(&uuid).cloned().unwrap_or_default();
+        let bestiary = st.bestiaries.get(&uuid).cloned().unwrap_or_default();
+        let mut caught_ids: Vec<String> = bestiary.into_iter().collect();
+        caught_ids.sort();
+        let bestiary_count = caught_ids.len() as u16;
+
+        let mut special_cd_pct = 0u8;
+        let mut riding_slot = None;
+        for act in st.active.values() {
+            if act.owner == uuid {
+                if act.mounted {
+                    riding_slot = Some(act.slot as u8);
+                }
+                if act.special_ready_tick > now
+                    && let Some(b) = party.get(act.slot)
+                {
+                    let total = ((b.ability().cooldown_ticks() as f32) * buffs.cd_mult).max(20.0);
+                    let rem = (act.special_ready_tick - now) as f32;
+                    special_cd_pct = ((rem / total) * 100.0).clamp(1.0, 100.0) as u8;
+                }
+            }
+        }
+        let incoming_trade = st
+            .pending_trades
+            .get(&uuid)
+            .map(|t| format!("{}|{}|{}", t.from_name, t.beast_name, t.beast_level))
+            .unwrap_or_default();
+        let incoming_duel = st
+            .pending_duels
+            .get(&uuid)
+            .map(|(_, n)| n.clone())
+            .unwrap_or_default();
+        let duel_status = st
+            .active_duels
+            .iter()
+            .find(|d| d.p1 == uuid || d.p2 == uuid)
+            .map(|d| format!("DUELO: {} vs {}", d.p1_name, d.p2_name))
+            .unwrap_or_default();
+
+        SyncFullPacket {
+            party,
+            pc,
+            bestiary_count,
+            caught_ids,
+            buffs,
+            special_cd_pct,
+            riding_slot,
+            peers,
+            incoming_trade,
+            incoming_duel,
+            duel_status,
+        }
+    };
+    let _ = player.send_payload(
+        host,
+        &PayloadId(PAYLOAD_S2C.into()),
+        PayloadBytes(encode_sync_full(&pkt)),
+    );
+}
+
+fn give_stack(host: &mut dyn ServerHost, player: PlayerRef, key: ItemKey, count: u32) {
+    if let Some(stack) = ItemStack::new(key, count) {
+        let _ = player.give_stack(host, stack);
+    }
+}
+
+fn consume_one_item(host: &mut dyn ServerHost, player: PlayerRef, target_key: ItemKey) {
+    if let Some(slots) = player.inventory_slots(host) {
+        for (slot_idx, stack) in slots {
+            if stack.item() == target_key {
+                let next = stack.shrink(1);
+                let _ = player.set_inventory_slot(host, slot_idx, next);
+                return;
+            }
+        }
+    }
+}
+
+// === Variant NBT preservation ===
+fn extract_variant_string(nbt: &Compound) -> String {
+    let mut parts = Vec::new();
+    let mut has_variant_int = false;
+    let mut variant_str: Option<String> = None;
+    for (k, v) in nbt {
+        match (k.to_string_lossy().as_str(), v) {
+            ("Color", Tag::Byte(c)) => parts.push(format!("Color={c}")),
+            ("Variant", Tag::Int(iv)) => {
+                has_variant_int = true;
+                parts.push(format!("VariantInt={iv}"));
+            }
+            ("variant", Tag::String(s)) => {
+                variant_str = Some(format!("variant={}", s.to_string_lossy()));
+            }
+            ("Age", Tag::Int(age)) if *age < 0 => parts.push("Baby=1".to_owned()),
+            _ => {}
+        }
+    }
+    if !has_variant_int
+        && let Some(vs) = variant_str
+    {
+        parts.push(vs);
+    }
+    parts.join(";")
+}
+
+pub fn build_variant_nbt(variant: &str) -> Compound {
+    let mut nbt = Compound::new();
+    for pair in variant.split(';') {
+        if let Some((k, v)) = pair.split_once('=') {
+            match k {
+                "Color" => {
+                    if let Ok(c) = v.parse::<i8>() {
+                        nbt.insert("Color".into(), Tag::Byte(c));
+                    }
+                }
+                "VariantInt" => {
+                    if let Ok(iv) = v.parse::<i32>() {
+                        nbt.insert("Variant".into(), Tag::Int(iv));
+                    }
+                }
+                "variant" => {
+                    nbt.insert("variant".into(), Tag::String(v.into()));
+                }
+                "Baby" => {
+                    nbt.insert("Age".into(), Tag::Int(-24000));
+                }
+                _ => {}
+            }
+        }
+    }
+    nbt
+}
+
+// === Lifecycle Hooks ===
+pub fn on_player_logged_in(host: &mut dyn ServerHost, uuid: u128) {
+    let _ = ensure_config_loaded(host);
+    let Some(keys) = KEYS.get().copied() else { return };
+    let Some(player) = host.player(uuid) else { return };
+
+    let need_starter = {
+        let mut st = state().lock().unwrap();
+        if !st.starters_loaded {
+            st.starters_given = load_starters_disk(host);
+            st.starters_loaded = true;
+        }
+        ensure_player_loaded(host, &mut st, uuid);
+        if st.starters_given.insert(uuid) {
+            save_starters_disk(host, &st.starters_given);
+            true
+        } else {
+            false
+        }
+    };
+
+    if need_starter {
+        give_stack(host, player, keys.capture_ball, 8);
+        give_stack(host, player, keys.great_ball, 2);
+        give_stack(host, player, keys.dark_ball, 2);
+        give_stack(host, player, keys.master_ball, 1);
+        give_stack(host, player, keys.whistle, 1);
+        give_stack(host, player, keys.saddle, 1);
+        give_stack(host, player, keys.healing_machine_item, 1);
+        let _ = player.tell(
+            host,
+            Text::literal(
+                "§b[PokeBeasts v2.0] §f¡Recibiste tu kit inicial! Lanza Esferas para atrapar animales/monstruos, coloca tu §eMáquina de Curación§f, pulsa §e[R]§f para el menú 3D, §e[G]§f sacar, §e[V]§f atacar, §e[B]§f habilidad y §e[M]§f montar/volar.",
+            ),
+        );
+    }
+    sync_player(host, player);
+}
+
+pub fn on_player_logged_out(host: &mut dyn ServerHost, uuid: u128) {
+    // Auto-recall any active beast when disconnecting so it's never lost in unloaded chunks!
+    let to_recall: Vec<(usize, EntityRef)> = {
+        let mut st = state().lock().unwrap();
+        let keys_remove: Vec<u32> = st
+            .active
+            .iter()
+            .filter(|(_, a)| a.owner == uuid)
+            .map(|(&id, _)| id)
+            .collect();
+        let mut list = Vec::new();
+        for eid in keys_remove {
+            if let Some(a) = st.active.remove(&eid) {
+                if let Some(party) = st.parties.get_mut(&uuid)
+                    && let Some(b) = party.get_mut(a.slot)
+                {
+                    b.active = false;
+                }
+                list.push((a.slot, a.entity));
+            }
+        }
+        st.healing_sessions.remove(&uuid);
+        st.pending_trades.remove(&uuid);
+        st.pending_duels.remove(&uuid);
+        st.active_duels.retain(|d| d.p1 != uuid && d.p2 != uuid);
+        list
+    };
+
+    for (slot, ent) in to_recall {
+        let hp_now = LivingRef::new(ent).health(host);
+        let _ = ent.discard(host);
+        let snap = {
+            let mut st = state().lock().unwrap();
+            if let Some(party) = st.parties.get_mut(&uuid) {
+                if let Some(b) = party.get_mut(slot)
+                    && let Some(h) = hp_now
+                {
+                    b.hp = h.clamp(1.0, b.max_hp);
+                }
+                Some(party.clone())
+            } else {
+                None
+            }
+        };
+        if let Some(s) = snap {
+            save_list_disk(host, party_path(uuid), &s);
+        }
+    }
+}
+
+// === Capture Initiation (3-shake animated capture!) ===
+pub fn begin_capture_attempt(
+    host: &mut dyn ServerHost,
+    player: PlayerRef,
+    target: EntityRef,
+    ball_kind: u8,
+) -> bool {
+    let Some(keys) = KEYS.get().copied() else {
+        return false;
+    };
+    let cfg = ensure_config_loaded(host);
+
+    {
+        let st = state().lock().unwrap();
+        if st.active.contains_key(&target.id()) {
+            let _ = player.action_bar(host, Text::literal("§cEste compañero ya pertenece a un entrenador."));
+            return false;
+        }
+        if st.pending_captures.iter().any(|c| c.target_id == target.id()) {
+            return false;
+        }
+    }
+
+    let Some(kind_key) = target.kind(host) else {
+        return false;
+    };
+    let kind_str = kind_key.id(host);
+    let Some(info) = find_species(&kind_str) else {
+        let _ = player.action_bar(host, Text::literal("§eEsa criatura no es capturable."));
+        return false;
+    };
+    if info.is_monster && !cfg.allow_hostile_capture {
+        let _ = player.action_bar(host, Text::literal("§cLa captura de monstruos está desactivada en este servidor."));
+        return false;
+    }
+
+    let living = LivingRef::new(target);
+    let hp = living.health(host).unwrap_or(info.base_hp);
+    let max_hp = living.max_health(host).unwrap_or(info.base_hp);
+    let is_night = target
+        .level(host)
+        .and_then(|l| l.day_time(host))
+        .is_some_and(|t| (t % 24000) >= 13000 && (t % 24000) <= 23000);
+    let buffs = compute_trainer_buffs(host, player);
+    let chance = compute_catch_chance(info, hp, max_hp, ball_kind, is_night, buffs.catch_bonus);
+
+    if let Some(pos) = target.position(host)
+        && let Some(level) = target.level(host)
+    {
+        let _ = level.send_particles(
+            host,
+            &ParticleOptions::simple(keys.p_end_rod),
+            None,
+            [pos[0], pos[1] + 0.8, pos[2]],
+            [0.45, 0.45, 0.45],
+            0.07,
+            18,
+        );
+    }
+    let _ = player.play_sound(
+        host,
+        "minecraft:block.note_block.hat",
+        SoundSource::Players,
+        0.9,
+        1.1,
+    );
+    let _ = player.action_bar(
+        host,
+        Text::literal(format!(
+            "§b● Capturando {}... ({}%)",
+            info.name,
+            (chance * 100.0).round() as u32
+        )),
+    );
+
+    // Pause mob briefly during the 3 shakes!
+    let _ = MobRef::new(target).set_no_ai(host, true);
+
+    let mut st = state().lock().unwrap();
+    let now = st.tick;
+    st.pending_captures.push(PendingCapture {
+        player: player.uuid(),
+        target_id: target.id(),
+        target,
+        ball_kind,
+        chance,
+        shakes_done: 0,
+        next_shake_tick: now + 9,
+    });
+    true
+}
+
+fn process_pending_captures(host: &mut dyn ServerHost) {
+    let Some(keys) = KEYS.get().copied() else { return };
+    let now = state().lock().unwrap().tick;
+    let ready_indices: Vec<PendingCapture> = {
+        let mut st = state().lock().unwrap();
+        let mut due = Vec::new();
+        let mut keep = Vec::new();
+        for c in st.pending_captures.drain(..) {
+            if now >= c.next_shake_tick {
+                due.push(c);
+            } else {
+                keep.push(c);
+            }
+        }
+        st.pending_captures = keep;
+        due
+    };
+
+    for mut cap in ready_indices {
+        let Some(player) = host.player(cap.player) else {
+            let _ = MobRef::new(cap.target).set_no_ai(host, false);
+            continue;
+        };
+        if !LivingRef::new(cap.target).alive(host).unwrap_or(false) {
+            continue;
+        }
+        let pos = cap.target.position(host).unwrap_or([0.0; 3]);
+        let level_opt = cap.target.level(host);
+
+        if cap.shakes_done < 3 {
+            // Shake tick!
+            cap.shakes_done += 1;
+            let pitch = 0.85 + f32::from(cap.shakes_done) * 0.18;
+            let _ = player.play_sound(
+                host,
+                "minecraft:block.amethyst_block.step",
+                SoundSource::Players,
+                0.9,
+                pitch,
+            );
+            if let Some(level) = level_opt {
+                let _ = level.send_particles(
+                    host,
+                    &ParticleOptions::simple(keys.p_end_rod),
+                    None,
+                    [pos[0], pos[1] + 0.9, pos[2]],
+                    [0.35, 0.35, 0.35],
+                    0.05,
+                    10,
+                );
+            }
+            let dots = "●".repeat(usize::from(cap.shakes_done));
+            let _ = player.action_bar(host, Text::literal(format!("§e{dots} Sacudida {}/3...", cap.shakes_done)));
+            cap.next_shake_tick = now + 9;
+            state().lock().unwrap().pending_captures.push(cap);
+            continue;
+        }
+
+        // Final resolution after 3 shakes!
+        let (roll, shiny_roll, nat_roll, wild_lv, shiny_cfg) = {
+            let mut st = state().lock().unwrap();
+            let wlv = st.wild_mobs.get(&cap.target_id).map_or(1, |m| m.level);
+            let r = rand_f32(&mut st);
+            let sr = rand_f32(&mut st);
+            let nr = (next_rand(&mut st) % 6) as u8;
+            let sc = st.config.shiny_chance;
+            (r, sr, nr, wlv, sc)
+        };
+
+        let success = cap.ball_kind == 2 || roll <= cap.chance;
+        if !success {
+            // Escaped!
+            let _ = MobRef::new(cap.target).set_no_ai(host, false);
+            if let Some(level) = level_opt {
+                let _ = level.send_particles(
+                    host,
+                    &ParticleOptions::simple(keys.p_cloud),
+                    None,
+                    [pos[0], pos[1] + 0.8, pos[2]],
+                    [0.45, 0.45, 0.45],
+                    0.08,
+                    16,
+                );
+            }
+            let _ = player.play_sound(
+                host,
+                "minecraft:entity.item.break",
+                SoundSource::Players,
+                0.85,
+                0.8,
+            );
+            let _ = player.action_bar(
+                host,
+                Text::literal("§c¡Se escapó de la Esfera! Debilítalo más (Látigo de Domador) o usa Super/Oscura."),
+            );
+            continue;
+        }
+
+        // CAPTURED!
+        let Some(kind_key) = cap.target.kind(host) else {
+            let _ = MobRef::new(cap.target).set_no_ai(host, false);
+            continue;
+        };
+        let kind_str = kind_key.id(host);
+        let Some(info) = find_species(&kind_str) else {
+            let _ = MobRef::new(cap.target).set_no_ai(host, false);
+            continue;
+        };
+        let variant = cap
+            .target
+            .nbt(host)
+            .map(|n| extract_variant_string(&n))
+            .unwrap_or_default();
+        let cur_hp = LivingRef::new(cap.target).health(host).unwrap_or(info.base_hp);
+        let shiny = shiny_roll < shiny_cfg;
+        let nature = Nature::from_u8(nat_roll);
+        let mut entry = BeastEntry::from_species(info, cur_hp, wild_lv.min(35), shiny, nature, variant);
+        if cap.ball_kind == 1 || cap.ball_kind == 2 {
+            entry.hp = entry.max_hp;
+        }
+
+        let (stored_where, party_snap, pc_snap, best_snap) = {
+            let mut st = state().lock().unwrap();
+            ensure_player_loaded(host, &mut st, cap.player);
+            st.wild_mobs.remove(&cap.target_id);
+            let best = st.bestiaries.entry(cap.player).or_default();
+            best.insert(entry.kind.clone());
+            let best_s = best.clone();
+
+            let party = st.parties.entry(cap.player).or_default();
+            if party.len() < MAX_PARTY {
+                party.push(entry.clone());
+                (1u8, Some(party.clone()), None, best_s)
+            } else {
+                let pc = st.pcs.entry(cap.player).or_default();
+                if pc.len() < MAX_PC {
+                    pc.push(entry.clone());
+                    (2u8, None, Some(pc.clone()), best_s)
+                } else {
+                    (0u8, None, None, best_s)
+                }
+            }
+        };
+
+        if stored_where == 0 {
+            let _ = MobRef::new(cap.target).set_no_ai(host, false);
+            let _ = player.action_bar(host, Text::literal("§cEquipo (6/6) y Caja PC (36/36) llenos."));
+            continue;
+        }
+
+        let _ = cap.target.discard(host);
+        if let Some(p) = party_snap {
+            save_list_disk(host, party_path(cap.player), &p);
+        }
+        if let Some(pc) = pc_snap {
+            save_list_disk(host, pc_path(cap.player), &pc);
+        }
+        save_bestiary_disk(host, cap.player, &best_snap);
+
+        if let Some(level) = level_opt {
+            let _ = level.send_particles(
+                host,
+                &ParticleOptions::simple(keys.p_heart),
+                None,
+                [pos[0], pos[1] + 0.9, pos[2]],
+                [0.55, 0.55, 0.55],
+                0.06,
+                20,
+            );
+            let _ = level.send_particles(
+                host,
+                &ParticleOptions::simple(if shiny { keys.p_happy } else { keys.p_end_rod }),
+                None,
+                [pos[0], pos[1] + 1.0, pos[2]],
+                [0.65, 0.65, 0.65],
+                0.09,
+                26,
+            );
+        }
+        let _ = player.play_sound(
+            host,
+            "minecraft:block.amethyst_block.chime",
+            SoundSource::Players,
+            1.0,
+            if shiny { 1.6 } else { 1.3 },
+        );
+        let _ = player.play_sound(
+            host,
+            "minecraft:entity.player.levelup",
+            SoundSource::Players,
+            0.85,
+            1.35,
+        );
+        let shiny_tag = if shiny { "★ SHINY " } else { "" };
+        let dest = if stored_where == 1 {
+            "tu Equipo"
+        } else {
+            "la Caja PC"
+        };
+        send_toast(
+            host,
+            player,
+            if shiny { 0xFFFF_D700 } else { 0xFF4A_DE80 },
+            &format!("¡{shiny_tag}{} CAPTURADO!", entry.name),
+            &format!("Nv.{} · {} · Enviado a {}", entry.level, entry.nature.label(), dest),
+        );
+        sync_player(host, player);
+    }
+}
+
+// === Deploy / Recall ===
+pub fn deploy_or_recall(host: &mut dyn ServerHost, player: PlayerRef, slot: usize, force_deploy: bool) -> Option<EntityRef> {
+    let Some(keys) = KEYS.get().copied() else { return None };
+    let uuid = player.uuid();
+
+    let existing = {
+        let mut st = state().lock().unwrap();
+        let found = st
+            .active
+            .iter()
+            .find(|(_, a)| a.owner == uuid && a.slot == slot)
+            .map(|(&eid, a)| (eid, a.entity));
+        if let Some((eid, ent)) = found {
+            if force_deploy {
+                return Some(ent);
+            }
+            st.active.remove(&eid);
+            if let Some(party) = st.parties.get_mut(&uuid)
+                && let Some(b) = party.get_mut(slot)
+            {
+                b.active = false;
+            }
+            Some(ent)
+        } else {
+            None
+        }
+    };
+
+    if let Some(ent) = existing {
+        let hp_now = LivingRef::new(ent).health(host);
+        if let Some(pos) = ent.position(host)
+            && let Some(level) = ent.level(host)
+        {
+            let _ = level.send_particles(
+                host,
+                &ParticleOptions::simple(keys.p_end_rod),
+                None,
+                [pos[0], pos[1] + 0.7, pos[2]],
+                [0.45, 0.45, 0.45],
+                0.06,
+                16,
+            );
+        }
+        let _ = player.entity().stop_riding(host);
+        let _ = ent.discard(host);
+        let snap = {
+            let mut st = state().lock().unwrap();
+            if let Some(party) = st.parties.get_mut(&uuid) {
+                if let Some(b) = party.get_mut(slot)
+                    && let Some(h) = hp_now
+                {
+                    b.hp = h.clamp(1.0, b.max_hp);
+                }
+                Some(party.clone())
+            } else {
+                None
+            }
+        };
+        if let Some(s) = snap {
+            save_list_disk(host, party_path(uuid), &s);
+        }
+        let _ = player.play_sound(host, "minecraft:entity.enderman.teleport", SoundSource::Players, 0.7, 1.45);
+        let _ = player.action_bar(host, Text::literal("§bCompañero guardado en su Esfera."));
+        sync_player(host, player);
+        return None;
+    }
+
+    // Recall any OTHER currently deployed beast by this owner (1 active at a time per trainer)
+    let other_active: Option<(usize, EntityRef)> = {
+        let mut st = state().lock().unwrap();
+        let found = st
+            .active
+            .iter()
+            .find(|(_, a)| a.owner == uuid)
+            .map(|(&eid, a)| (eid, a.slot, a.entity));
+        if let Some((eid, oslot, oent)) = found {
+            st.active.remove(&eid);
+            if let Some(party) = st.parties.get_mut(&uuid)
+                && let Some(b) = party.get_mut(oslot)
+            {
+                b.active = false;
+            }
+            Some((oslot, oent))
+        } else {
+            None
+        }
+    };
+    if let Some((oslot, oent)) = other_active {
+        let hp_now = LivingRef::new(oent).health(host);
+        let _ = player.entity().stop_riding(host);
+        let _ = oent.discard(host);
+        let mut st = state().lock().unwrap();
+        if let Some(party) = st.parties.get_mut(&uuid)
+            && let Some(b) = party.get_mut(oslot)
+            && let Some(h) = hp_now
+        {
+            b.hp = h.clamp(1.0, b.max_hp);
+        }
+    }
+
+    let beast = {
+        let mut st = state().lock().unwrap();
+        ensure_player_loaded(host, &mut st, uuid);
+        st.parties.get(&uuid).and_then(|p| p.get(slot).cloned())
+    };
+    let Some(beast) = beast else { return None };
+
+    if beast.is_fainted() {
+        let _ = player.action_bar(
+            host,
+            Text::literal("§c¡Debilitado! Cúralo en una Máquina de Curación."),
+        );
+        return None;
+    }
+
+    let p_ent = player.entity();
+    let Some(level) = p_ent.level(host) else { return None };
+    let p_pos = p_ent.position(host).unwrap_or([0.0; 3]);
+    let rot = p_ent.rotation(host).unwrap_or([0.0; 2]);
+    let dir = look_direction(rot[0], 0.0);
+    let spawn_pos = [p_pos[0] + dir[0] * 2.2, p_pos[1] + 0.25, p_pos[2] + dir[2] * 2.2];
+
+    let Some(ekey) = host.entity_type_key(&beast.kind) else {
+        let _ = player.action_bar(host, Text::literal("§cEspecie no disponible en este mundo."));
+        return None;
+    };
+    let Some(spawned) = level.spawn_mob(host, ekey, spawn_pos, SpawnReason::Command) else {
+        return None;
+    };
+
+    // Preserve visual variant NBT!
+    if !beast.variant.is_empty() {
+        let nbt = build_variant_nbt(&beast.variant);
+        if !nbt.is_empty() {
+            let _ = spawned.merge_nbt(host, nbt);
+        }
+    }
+
+    let buffs = compute_trainer_buffs(host, player);
+    let mob = MobRef::new(spawned);
+    let living = LivingRef::new(spawned);
+    let _ = mob.set_persistence_required(host);
+
+    // Apply real level-scaled max health & Alpha/Legendary physical scale!
+    let eff_max_hp = (beast.max_hp * buffs.hp_mult).clamp(8.0, 600.0);
+    let _ = living.set_attribute_base(host, "minecraft:max_health", f64::from(eff_max_hp));
+    let scale_val = match beast.rank() {
+        2 => 1.30,
+        1 => 1.15,
+        _ => 1.0,
+    };
+    let _ = living.set_attribute_base(host, "minecraft:scale", scale_val);
+    let scaled_hp = (beast.hp * buffs.hp_mult).clamp(1.0, eff_max_hp);
+    let _ = living.set_health(host, scaled_hp);
+
+    // Custom nameplate (kept concise since our 3D floating health bar shows full details!)
+    let star = if beast.shiny { "§6★ " } else { "" };
+    let rk = beast.rank_badge();
+    let label = if rk.is_empty() {
+        format!("{star}§b{} §7Nv.{}", beast.name, beast.level)
+    } else {
+        format!("{star}§d[{rk}] §b{} §7Nv.{}", beast.name, beast.level)
+    };
+    let _ = spawned.set_custom_name(host, Some(Text::literal(label)));
+    let _ = spawned.set_custom_name_visible(host, false);
+    if beast.shiny {
+        let _ = spawned.set_glowing(host, true);
+    }
+
+    // Fire resistance on our custom fire/monster beasts so zombies don't burn in sunlight!
+    if let Some(fr) = keys.e_fire_res
+        && find_species(&beast.kind).is_some_and(|s| s.is_monster)
+    {
+        let _ = living.add_effect(host, &ActiveEffect::new(fr, 200000, 0, true, false, false));
+    }
+
+    let _ = level.send_particles(
+        host,
+        &ParticleOptions::simple(if beast.shiny { keys.p_happy } else { keys.p_end_rod }),
+        None,
+        [spawn_pos[0], spawn_pos[1] + 0.9, spawn_pos[2]],
+        [0.55, 0.55, 0.55],
+        0.09,
+        22,
+    );
+    let _ = player.play_sound(
+        host,
+        "minecraft:entity.experience_orb.pickup",
+        SoundSource::Players,
+        0.9,
+        1.35,
+    );
+
+    {
+        let mut st = state().lock().unwrap();
+        if let Some(party) = st.parties.get_mut(&uuid)
+            && let Some(b) = party.get_mut(slot)
+        {
+            b.active = true;
+        }
+        st.active.insert(
+            spawned.id(),
+            ActiveBeast {
+                owner: uuid,
+                slot,
+                entity: spawned,
+                forced_target: None,
+                attack_cd: 0,
+                special_ready_tick: 0,
+                mounted: false,
+            },
+        );
+    }
+    sync_player(host, player);
+    Some(spawned)
+}
+
+// === Special Abilities (12 unique abilities for companions!) ===
+fn trigger_special_ability(host: &mut dyn ServerHost, player: PlayerRef, slot: usize) {
+    let Some(keys) = KEYS.get().copied() else { return };
+    let uuid = player.uuid();
+    let buffs = compute_trainer_buffs(host, player);
+
+    let (ent_id, ent, beast, now, ready) = {
+        let st = state().lock().unwrap();
+        let now = st.tick;
+        let found = st
+            .active
+            .iter()
+            .find(|(_, a)| a.owner == uuid && a.slot == slot)
+            .map(|(&id, a)| (id, a.entity, a.special_ready_tick));
+        let Some((id, ent, ready_t)) = found else {
+            let _ = player.action_bar(host, Text::literal("§eSaca a tu compañero primero con [G]."));
+            return;
+        };
+        let Some(b) = st.parties.get(&uuid).and_then(|p| p.get(slot).cloned()) else {
+            return;
+        };
+        (id, ent, b, now, now >= ready_t)
+    };
+
+    if !ready {
+        let _ = player.action_bar(host, Text::literal("§eHabilidad especial en enfriamiento..."));
+        return;
+    }
+
+    let Some(level) = ent.level(host) else { return };
+    let b_pos = ent.position(host).unwrap_or([0.0; 3]);
+    let ability = beast.ability();
+    let cd_ticks = ((ability.cooldown_ticks() as f32) * buffs.cd_mult).max(40.0) as u64;
+    let power = beast.atk * 1.85 * buffs.dmg_mult * buffs.ability_mult
+        * if beast.nature == Nature::Fierce { 1.10 } else { 1.0 };
+
+    // Set cooldown immediately
+    {
+        let mut st = state().lock().unwrap();
+        if let Some(a) = st.active.get_mut(&ent_id) {
+            a.special_ready_tick = now + cd_ticks;
+        }
+    }
+
+    // Collect hostile / duel targets in 9-block AoE
+    let duel_opp = {
+        let st = state().lock().unwrap();
+        st.active_duels
+            .iter()
+            .find(|d| d.p1 == uuid || d.p2 == uuid)
+            .map(|d| if d.p1 == uuid { d.p2 } else { d.p1 })
+    };
+    let active_owners: HashMap<u32, u128> = {
+        let st = state().lock().unwrap();
+        st.active.iter().map(|(&id, a)| (id, a.owner)).collect()
+    };
+
+    let min = [b_pos[0] - 9.0, b_pos[1] - 4.0, b_pos[2] - 9.0];
+    let max = [b_pos[0] + 9.0, b_pos[1] + 5.0, b_pos[2] + 9.0];
+    let mut foes = Vec::new();
+    if let Some(nearby) = level.entities_in(host, min, max) {
+        for e in nearby {
+            if e.id() == ent.id() || e.id() == player.entity().id() {
+                continue;
+            }
+            if !LivingRef::new(e).alive(host).unwrap_or(false) {
+                continue;
+            }
+            if let Some(&own) = active_owners.get(&e.id()) {
+                if duel_opp == Some(own) {
+                    foes.push(e);
+                }
+                continue;
+            }
+            if let Some(k) = e.kind(host)
+                && is_hostile_mob(&k.id(host))
+            {
+                foes.push(e);
+            }
+        }
+    }
+
+    let p_ent = player.entity();
+    let owner_liv = LivingRef::new(p_ent);
+    let beast_liv = LivingRef::new(ent);
+    let elem = beast.element();
+
+    match ability {
+        SpecialAbility::ZenHeal => {
+            // Heals owner, nearby co-op allies, and the beast itself!
+            let heal_amt = 6.0 + f32::from(beast.level) * 0.25;
+            let _ = owner_liv.heal(host, heal_amt);
+            let _ = beast_liv.heal(host, heal_amt);
+            for ally in host.players().server_players() {
+                if ally.uuid() != uuid
+                    && let Some(ap) = ally.entity().position(host)
+                    && dist_sq(ap, b_pos) <= 100.0
+                {
+                    let _ = LivingRef::new(ally.entity()).heal(host, heal_amt);
+                }
+            }
+            let _ = level.send_particles(host, &ParticleOptions::simple(keys.p_heart), None, [b_pos[0], b_pos[1] + 1.0, b_pos[2]], [2.2, 0.8, 2.2], 0.08, 30);
+            let _ = level.play_sound(host, "minecraft:block.beacon.power_select", SoundSource::Players, 0.9, 1.4);
+        }
+        SpecialAbility::AegisShell => {
+            if let Some(res) = keys.e_resistance {
+                let eff = ActiveEffect::new(res, 160, 1, false, true, true);
+                let _ = owner_liv.add_effect(host, &eff);
+                let _ = beast_liv.add_effect(host, &eff);
+            }
+            let _ = level.send_particles(host, &ParticleOptions::simple(keys.p_end_rod), None, [b_pos[0], b_pos[1] + 1.0, b_pos[2]], [1.5, 1.0, 1.5], 0.1, 28);
+            let _ = level.play_sound(host, "minecraft:item.shield.block", SoundSource::Players, 1.0, 1.1);
+        }
+        SpecialAbility::RoyalRoar => {
+            if let Some(str_eff) = keys.e_strength {
+                let eff = ActiveEffect::new(str_eff, 160, 0, false, true, true);
+                let _ = owner_liv.add_effect(host, &eff);
+                let _ = beast_liv.add_effect(host, &eff);
+            }
+            for f in &foes {
+                let mult = elem.multiplier_against(f.kind(host).map_or(crate::species::Element::Shadow, |k| element_of(&k.id(host))));
+                let _ = f.hurt(host, "minecraft:mob_attack", power * 0.85 * mult, Some(ent), Some(p_ent));
+                if let Some(fp) = f.position(host) {
+                    let dx = fp[0] - b_pos[0];
+                    let dz = fp[2] - b_pos[2];
+                    let len = (dx * dx + dz * dz).sqrt().max(0.1);
+                    let _ = f.set_velocity(host, [dx / len * 1.1, 0.45, dz / len * 1.1]);
+                }
+            }
+            let _ = level.send_particles(host, &ParticleOptions::simple(keys.p_cloud), None, [b_pos[0], b_pos[1] + 1.0, b_pos[2]], [2.5, 0.8, 2.5], 0.15, 32);
+            let _ = level.play_sound(host, "minecraft:entity.ravager.roar", SoundSource::Players, 0.9, 1.2);
+        }
+        _ => {
+            let (particle, sound, debuff) = match ability {
+                SpecialAbility::FeralBite => (keys.p_crit, "minecraft:entity.wolf.growl", keys.e_slowness),
+                SpecialAbility::SeismicSlam => (keys.p_cloud, "minecraft:entity.generic.explode", keys.e_slowness),
+                SpecialAbility::VenomSwarm => (keys.p_witch, "minecraft:entity.bee.sting", keys.e_poison),
+                SpecialAbility::FrostNova => (keys.p_snow, "minecraft:block.glass.break", keys.e_slowness),
+                SpecialAbility::TidalSurge => (keys.p_end_rod, "minecraft:entity.dolphin.splash", keys.e_slowness),
+                SpecialAbility::SkyDive => (keys.p_cloud, "minecraft:entity.phantom.swoop", None),
+                SpecialAbility::ShadowBlink => (keys.p_witch, "minecraft:entity.enderman.teleport", keys.e_blindness),
+                SpecialAbility::MagmaBreath => (keys.p_flame, "minecraft:entity.blaze.shoot", None),
+                SpecialAbility::StormBolt => (keys.p_end_rod, "minecraft:entity.lightning_bolt.thunder", keys.e_slowness),
+                _ => (keys.p_crit, "minecraft:entity.player.attack.strong", None),
+            };
+            let _ = level.play_sound(host, sound, SoundSource::Players, 0.95, 1.15);
+            let _ = level.send_particles(host, &ParticleOptions::simple(particle), None, [b_pos[0], b_pos[1] + 1.0, b_pos[2]], [2.8, 1.0, 2.8], 0.14, 34);
+
+            let mut any_super = false;
+            for f in &foes {
+                let def_el = f
+                    .kind(host)
+                    .map_or(crate::species::Element::Shadow, |k| element_of(&k.id(host)));
+                let mult = elem.multiplier_against(def_el);
+                if mult > 1.2 {
+                    any_super = true;
+                }
+                let _ = f.hurt(host, "minecraft:mob_attack", power * mult, Some(ent), Some(p_ent));
+                if let Some(d_key) = debuff {
+                    let _ = LivingRef::new(*f).add_effect(host, &ActiveEffect::new(d_key, 100, 1, false, true, true));
+                }
+                if ability == SpecialAbility::SeismicSlam
+                    && let Some(fp) = f.position(host)
+                {
+                    let dx = fp[0] - b_pos[0];
+                    let dz = fp[2] - b_pos[2];
+                    let len = (dx * dx + dz * dz).sqrt().max(0.1);
+                    let _ = f.set_velocity(host, [dx / len * 0.9, 0.55, dz / len * 0.9]);
+                }
+            }
+            if any_super {
+                send_toast(host, player, 0xFFFF_D93D, "¡SÚPER EFECTIVO! (×1.5)", ability.name());
+            }
+        }
+    }
+
+    send_toast(
+        host,
+        player,
+        elem.color(),
+        &format!("✦ {} usó {}!", beast.name, ability.name()),
+        elem.label(),
+    );
+    sync_player(host, player);
+}
+
+// === Mounting & Flight Steering ===
+fn toggle_mount(host: &mut dyn ServerHost, player: PlayerRef, slot: usize) {
+    let uuid = player.uuid();
+    let p_ent = player.entity();
+
+    // If currently riding one of our beasts, dismount cleanly!
+    if let Some(veh) = p_ent.vehicle(host) {
+        let was_ours = {
+            let mut st = state().lock().unwrap();
+            if let Some(a) = st.active.get_mut(&veh.id()) {
+                a.mounted = false;
+                true
+            } else {
+                false
+            }
+        };
+        let _ = p_ent.stop_riding(host);
+        if was_ours {
+            let _ = veh.set_no_gravity(host, false);
+            let _ = player.action_bar(host, Text::literal("§bTe bajaste de tu compañero."));
+            sync_player(host, player);
+            return;
+        }
+    }
+
+    // Ensure beast is deployed first
+    let active_ent = {
+        let st = state().lock().unwrap();
+        st.active
+            .values()
+            .find(|a| a.owner == uuid && a.slot == slot)
+            .map(|a| a.entity)
+    };
+    let ent = match active_ent {
+        Some(e) => e,
+        None => match deploy_or_recall(host, player, slot, true) {
+            Some(e) => e,
+            None => return,
+        },
+    };
+
+    if p_ent.start_riding(host, ent, true) {
+        let mount_kind = {
+            let mut st = state().lock().unwrap();
+            if let Some(a) = st.active.get_mut(&ent.id()) {
+                a.mounted = true;
+            }
+            st.parties
+                .get(&uuid)
+                .and_then(|p| p.get(slot))
+                .map_or(MountKind::Ground, BeastEntry::mount_kind)
+        };
+        if mount_kind == MountKind::Flying {
+            let _ = ent.set_no_gravity(host, true);
+            let _ = player.action_bar(
+                host,
+                Text::literal("§b✈ Montura Voladora: WASD mover · [ESPACIO] subir · [SHIFT] bajar · [M] desmontar"),
+            );
+        } else if mount_kind == MountKind::Aquatic {
+            let _ = player.action_bar(
+                host,
+                Text::literal("§3🌊 Montura Acuática: WASD nadar/correr · [ESPACIO] subir/saltar · [M] desmontar"),
+            );
+        } else {
+            let _ = player.action_bar(
+                host,
+                Text::literal("§a⚡ Montura Veloz: WASD correr · [CTRL] turbo · [ESPACIO] saltar · [M] desmontar"),
+            );
+        }
+        sync_player(host, player);
+    }
+}
+
+fn handle_mount_input(host: &mut dyn ServerHost, player: PlayerRef, flags: u8, yaw: f32, pitch: f32) {
+    let uuid = player.uuid();
+    let p_ent = player.entity();
+    let Some(veh) = p_ent.vehicle(host) else {
+        return;
+    };
+
+    let (mount_kind, nat_spd) = {
+        let st = state().lock().unwrap();
+        let Some(a) = st.active.get(&veh.id()) else { return };
+        if a.owner != uuid {
+            return;
+        }
+        let b = st.parties.get(&uuid).and_then(|p| p.get(a.slot));
+        (
+            b.map_or(MountKind::Ground, BeastEntry::mount_kind),
+            b.map_or(1.0, |x| x.nature.speed_mult()),
+        )
+    };
+
+    let buffs = compute_trainer_buffs(host, player);
+    let sprint_mult = if (flags & MFLAG_SPRINT) != 0 { 1.38 } else { 1.0 };
+    let base_spd = match mount_kind {
+        MountKind::Flying => 0.72,
+        MountKind::FastGround => 0.64,
+        MountKind::Aquatic => 0.62,
+        MountKind::Ground => 0.50,
+    };
+    let spd = f64::from(base_spd * buffs.speed_mult * nat_spd * sprint_mult);
+
+    let yaw_rad = f64::from(yaw).to_radians();
+    let fwd_x = -yaw_rad.sin();
+    let fwd_z = yaw_rad.cos();
+    let right_x = -fwd_z;
+    let right_z = fwd_x;
+
+    let mut mx = 0.0f64;
+    let mut mz = 0.0f64;
+    if (flags & MFLAG_FWD) != 0 {
+        mx += fwd_x;
+        mz += fwd_z;
+    }
+    if (flags & MFLAG_BACK) != 0 {
+        mx -= fwd_x * 0.6;
+        mz -= fwd_z * 0.6;
+    }
+    if (flags & MFLAG_LEFT) != 0 {
+        mx -= right_x * 0.75;
+        mz -= right_z * 0.75;
+    }
+    if (flags & MFLAG_RIGHT) != 0 {
+        mx += right_x * 0.75;
+        mz += right_z * 0.75;
+    }
+    let len = (mx * mx + mz * mz).sqrt();
+    if len > 0.01 {
+        mx = (mx / len) * spd;
+        mz = (mz / len) * spd;
+    }
+
+    let cur_vel = veh.velocity(host).unwrap_or([0.0; 3]);
+    let in_water = veh.is_in_water(host).unwrap_or(false);
+    let on_ground = veh.on_ground(host).unwrap_or(false);
+
+    let vy = match mount_kind {
+        MountKind::Flying => {
+            let _ = veh.set_no_gravity(host, true);
+            if (flags & MFLAG_JUMP) != 0 {
+                0.48 * f64::from(buffs.speed_mult)
+            } else if (flags & MFLAG_SNEAK) != 0 {
+                -0.45 * f64::from(buffs.speed_mult)
+            } else if len > 0.01 {
+                // Gentle pitch steering while flying forward!
+                (-f64::from(pitch).to_radians().sin() * spd * 0.65).clamp(-0.4, 0.4)
+            } else {
+                0.0
+            }
+        }
+        MountKind::Aquatic if in_water => {
+            let _ = veh.set_no_gravity(host, false);
+            if (flags & MFLAG_JUMP) != 0 {
+                0.35
+            } else if (flags & MFLAG_SNEAK) != 0 {
+                -0.30
+            } else {
+                0.02
+            }
+        }
+        _ => {
+            let _ = veh.set_no_gravity(host, false);
+            if (flags & MFLAG_JUMP) != 0 && (on_ground || in_water) {
+                0.62
+            } else {
+                cur_vel[1]
+            }
+        }
+    };
+
+    let _ = veh.set_rotation(host, yaw, pitch * 0.5);
+    let _ = veh.set_velocity(host, [mx, vy, mz]);
+}
+
+// === Healing Machine (ONLY place beasts can be healed — ONLY main party 1..6!) ===
+pub fn on_right_click_healing_machine(host: &mut dyn ServerHost, player: PlayerRef, pos: [i32; 3], dim: &str) {
+    let uuid = player.uuid();
+    {
+        let mut st = state().lock().unwrap();
+        ensure_player_loaded(host, &mut st, uuid);
+        // Remember block location for particles when heal starts
+        st.healing_sessions.insert(
+            uuid,
+            HealingSession {
+                block_pos: pos,
+                dimension: dim.to_owned(),
+                start_tick: 0, // 0 = opened screen, not started yet
+                duration: 60,
+            },
+        );
+    }
+    sync_player(host, player);
+    let _ = player.send_payload(
+        host,
+        &PayloadId(PAYLOAD_S2C.into()),
+        PayloadBytes(vec![S2C_OPEN_HEAL_MACHINE]),
+    );
+}
+
+fn start_healing_machine(host: &mut dyn ServerHost, player: PlayerRef) {
+    let uuid = player.uuid();
+    let now = state().lock().unwrap().tick;
+    let ok = {
+        let mut st = state().lock().unwrap();
+        if let Some(sess) = st.healing_sessions.get_mut(&uuid) {
+            if sess.start_tick == 0 {
+                sess.start_tick = now.max(1);
+                true
+            } else {
+                false
+            }
+        } else {
+            false
+        }
+    };
+    if ok {
+        let _ = player.play_sound(host, "minecraft:block.note_block.bell", SoundSource::Blocks, 0.9, 1.0);
+        let _ = player.send_payload(
+            host,
+            &PayloadId(PAYLOAD_S2C.into()),
+            PayloadBytes(vec![S2C_HEAL_PROGRESS, 1]),
+        );
+    }
+}
+
+fn process_healing_machines(host: &mut dyn ServerHost) {
+    let Some(keys) = KEYS.get().copied() else { return };
+    let now = state().lock().unwrap().tick;
+    let active_sessions: Vec<(u128, HealingSession)> = {
+        let st = state().lock().unwrap();
+        st.healing_sessions
+            .iter()
+            .filter(|(_, s)| s.start_tick > 0)
+            .map(|(&u, s)| (u, s.clone()))
+            .collect()
+    };
+
+    for (uuid, sess) in active_sessions {
+        let Some(player) = host.player(uuid) else { continue };
+        let elapsed = now.saturating_sub(sess.start_tick);
+        let pct = ((elapsed * 100) / sess.duration).min(100) as u8;
+
+        // Play iconic 5-note Pokémon Center rising chime!
+        if matches!(elapsed, 10 | 20 | 30 | 42 | 56) {
+            let pitch = match elapsed {
+                10 => 1.0,
+                20 => 1.0,
+                30 => 1.12,
+                42 => 1.26,
+                _ => 1.50,
+            };
+            let _ = player.play_sound(host, "minecraft:block.note_block.bell", SoundSource::Blocks, 1.0, pitch);
+            if let Some(level) = host.level(&sess.dimension) {
+                let p = [
+                    f64::from(sess.block_pos[0]) + 0.5,
+                    f64::from(sess.block_pos[1]) + 1.15,
+                    f64::from(sess.block_pos[2]) + 0.5,
+                ];
+                let _ = level.send_particles(host, &ParticleOptions::simple(keys.p_heart), None, p, [0.35, 0.25, 0.35], 0.05, 8);
+                let _ = level.send_particles(host, &ParticleOptions::simple(keys.p_happy), None, p, [0.4, 0.25, 0.4], 0.05, 8);
+            }
+        }
+
+        if elapsed % 4 == 0 || elapsed >= sess.duration {
+            let _ = player.send_payload(
+                host,
+                &PayloadId(PAYLOAD_S2C.into()),
+                PayloadBytes(vec![S2C_HEAL_PROGRESS, pct]),
+            );
+        }
+
+        if elapsed >= sess.duration {
+            // Heal ONLY main party (slots 0..6), NEVER PC Box!
+            let (party_snap, deployed_ents) = {
+                let mut st = state().lock().unwrap();
+                st.healing_sessions.remove(&uuid);
+                let party = st.parties.entry(uuid).or_default();
+                for b in party.iter_mut() {
+                    b.hp = b.max_hp;
+                }
+                let ents: Vec<EntityRef> = st
+                    .active
+                    .values()
+                    .filter(|a| a.owner == uuid)
+                    .map(|a| a.entity)
+                    .collect();
+                (party.clone(), ents)
+            };
+            for ent in deployed_ents {
+                let liv = LivingRef::new(ent);
+                if let Some(mh) = liv.max_health(host) {
+                    let _ = liv.set_health(host, mh);
+                }
+            }
+            save_list_disk(host, party_path(uuid), &party_snap);
+            send_toast(
+                host,
+                player,
+                0xFF4A_DE80,
+                "💚 ¡EQUIPO PRINCIPAL CURADO AL 100%!",
+                "Las bestias en la Caja PC no fueron modificadas.",
+            );
+            sync_player(host, player);
+        }
+    }
+}
+
+// === C2S Payload Dispatcher ===
+pub fn handle_c2s_payload(host: &mut dyn ServerHost, player: PlayerRef, data: &[u8]) {
+    let Some(&op) = data.first() else { return };
+    let uuid = player.uuid();
+
+    match op {
+        OP_REQUEST_SYNC => sync_player(host, player),
+        OP_TOGGLE_DEPLOY => {
+            if let Some(&slot) = data.get(1) {
+                deploy_or_recall(host, player, usize::from(slot), false);
+            }
+        }
+        OP_SET_ORDER => {
+            if let (Some(&slot), Some(&ord)) = (data.get(1), data.get(2)) {
+                let order = BeastOrder::from_u8(ord);
+                let snap = {
+                    let mut st = state().lock().unwrap();
+                    ensure_player_loaded(host, &mut st, uuid);
+                    let snap = {
+                        let party = st.parties.entry(uuid).or_default();
+                        if let Some(b) = party.get_mut(usize::from(slot)) {
+                            b.order = order;
+                        }
+                        party.clone()
+                    };
+                    if order == BeastOrder::Stay {
+                        for a in st.active.values_mut() {
+                            if a.owner == uuid && a.slot == usize::from(slot) {
+                                a.forced_target = None;
+                            }
+                        }
+                    }
+                    snap
+                };
+                save_list_disk(host, party_path(uuid), &snap);
+                let _ = player.action_bar(host, Text::literal(format!("§bOrden: {}", order.label())));
+                sync_player(host, player);
+            }
+        }
+        OP_RELEASE => {
+            if let Some(&slot) = data.get(1) {
+                let slot = usize::from(slot);
+                let (removed_ent, snap) = {
+                    let mut st = state().lock().unwrap();
+                    let found_eid = st
+                        .active
+                        .iter()
+                        .find(|(_, a)| a.owner == uuid && a.slot == slot)
+                        .map(|(&eid, a)| (eid, a.entity));
+                    let rem = found_eid.map(|(eid, e)| {
+                        st.active.remove(&eid);
+                        e
+                    });
+                    for a in st.active.values_mut() {
+                        if a.owner == uuid && a.slot > slot {
+                            a.slot -= 1;
+                        }
+                    }
+                    let party = st.parties.entry(uuid).or_default();
+                    if slot < party.len() {
+                        party.remove(slot);
+                    }
+                    (rem, party.clone())
+                };
+                if let Some(ent) = removed_ent {
+                    let _ = player.entity().stop_riding(host);
+                    let _ = ent.discard(host);
+                }
+                save_list_disk(host, party_path(uuid), &snap);
+                let _ = player.action_bar(host, Text::literal("§eCompañero liberado en la naturaleza."));
+                sync_player(host, player);
+            }
+        }
+        OP_ATTACK_LOOK => {
+            let slot = data.get(1).copied().map(usize::from).unwrap_or(0);
+            let p_ent = player.entity();
+            let Some(level) = p_ent.level(host) else { return };
+            let eye = p_ent.eye_position(host).unwrap_or([0.0; 3]);
+            let rot = p_ent.rotation(host).unwrap_or([0.0; 2]);
+            let dir = look_direction(rot[0], rot[1]);
+            let to = [eye[0] + dir[0] * 26.0, eye[1] + dir[1] * 26.0, eye[2] + dir[2] * 26.0];
+            if let Some(hits) = level.ray_trace_entities(host, eye, to, 1.0, Some(p_ent)) {
+                let mut chosen = None;
+                let st_ro = state().lock().unwrap();
+                for h in hits {
+                    if st_ro.active.contains_key(&h.entity.id()) {
+                        // Allow targeting rival beast only if in active duel!
+                        let own = st_ro.active[&h.entity.id()].owner;
+                        let in_duel = st_ro
+                            .active_duels
+                            .iter()
+                            .any(|d| (d.p1 == uuid && d.p2 == own) || (d.p2 == uuid && d.p1 == own));
+                        if !in_duel {
+                            continue;
+                        }
+                    }
+                    if LivingRef::new(h.entity).alive(host).unwrap_or(false) {
+                        chosen = Some(h.entity);
+                        break;
+                    }
+                }
+                drop(st_ro);
+                if let Some(tgt) = chosen {
+                    let mut st = state().lock().unwrap();
+                    let mut found = false;
+                    for a in st.active.values_mut() {
+                        if a.owner == uuid {
+                            a.forced_target = Some(tgt);
+                            found = true;
+                        }
+                    }
+                    if let Some(party) = st.parties.get_mut(&uuid)
+                        && let Some(b) = party.get_mut(slot)
+                    {
+                        b.order = BeastOrder::Attack;
+                    }
+                    drop(st);
+                    if !found {
+                        if let Some(spawned) = deploy_or_recall(host, player, slot, true)
+                            && let Some(a) = state().lock().unwrap().active.get_mut(&spawned.id())
+                        {
+                            a.forced_target = Some(tgt);
+                        }
+                    }
+                    let _ = player.play_sound(host, "minecraft:entity.wolf.growl", SoundSource::Players, 0.85, 1.1);
+                    let _ = player.action_bar(host, Text::literal("§c⚔ ¡Orden enviada: ATACAR OBJETIVO!"));
+                    sync_player(host, player);
+                } else {
+                    let _ = player.action_bar(host, Text::literal("§eApunta a un enemigo antes de pulsar [V]."));
+                }
+            }
+        }
+        OP_USE_SPECIAL => {
+            let slot = data.get(1).copied().map(usize::from).unwrap_or(0);
+            trigger_special_ability(host, player, slot);
+        }
+        OP_TOGGLE_MOUNT => {
+            let slot = data.get(1).copied().map(usize::from).unwrap_or(0);
+            toggle_mount(host, player, slot);
+        }
+        OP_MOUNT_INPUT => {
+            if let Some((flags, yaw, pitch)) = decode_mount_input(data) {
+                handle_mount_input(host, player, flags, yaw, pitch);
+            }
+        }
+        OP_MOVE_TO_PC => {
+            if let Some(&slot) = data.get(1) {
+                let slot = usize::from(slot);
+                // Recall if active
+                let is_active = state()
+                    .lock()
+                    .unwrap()
+                    .active
+                    .values()
+                    .any(|a| a.owner == uuid && a.slot == slot);
+                if is_active {
+                    deploy_or_recall(host, player, slot, false);
+                }
+                let res = {
+                    let mut st = state().lock().unwrap();
+                    ensure_player_loaded(host, &mut st, uuid);
+                    let pc_len = st.pcs.get(&uuid).map_or(0, Vec::len);
+                    let p_len = st.parties.get(&uuid).map_or(0, Vec::len);
+                    if slot < p_len && pc_len < MAX_PC {
+                        for a in st.active.values_mut() {
+                            if a.owner == uuid && a.slot > slot {
+                                a.slot -= 1;
+                            }
+                        }
+                        let mut beast = st.parties.get_mut(&uuid).unwrap().remove(slot);
+                        beast.active = false;
+                        st.pcs.entry(uuid).or_default().push(beast);
+                        Some((st.parties[&uuid].clone(), st.pcs[&uuid].clone()))
+                    } else {
+                        None
+                    }
+                };
+                if let Some((p, pc)) = res {
+                    save_list_disk(host, party_path(uuid), &p);
+                    save_list_disk(host, pc_path(uuid), &pc);
+                    let _ = player.action_bar(host, Text::literal("§bTransferido a la Caja PC."));
+                    sync_player(host, player);
+                }
+            }
+        }
+        OP_MOVE_FROM_PC => {
+            if let Some(&pc_slot) = data.get(1) {
+                let pc_slot = usize::from(pc_slot);
+                let res = {
+                    let mut st = state().lock().unwrap();
+                    ensure_player_loaded(host, &mut st, uuid);
+                    let pc_len = st.pcs.get(&uuid).map_or(0, Vec::len);
+                    let p_len = st.parties.get(&uuid).map_or(0, Vec::len);
+                    if pc_slot < pc_len && p_len < MAX_PARTY {
+                        let beast = st.pcs.get_mut(&uuid).unwrap().remove(pc_slot);
+                        st.parties.entry(uuid).or_default().push(beast);
+                        Some((st.parties[&uuid].clone(), st.pcs[&uuid].clone()))
+                    } else {
+                        None
+                    }
+                };
+                if let Some((p, pc)) = res {
+                    save_list_disk(host, party_path(uuid), &p);
+                    save_list_disk(host, pc_path(uuid), &pc);
+                    let _ = player.action_bar(host, Text::literal("§aMovido a tu Equipo principal."));
+                    sync_player(host, player);
+                } else {
+                    let _ = player.action_bar(host, Text::literal("§eTu equipo ya está lleno (6/6)."));
+                }
+            }
+        }
+        OP_SWAP_PARTY => {
+            if let (Some(&a), Some(&b)) = (data.get(1), data.get(2)) {
+                let (ia, ib) = (usize::from(a), usize::from(b));
+                let snap = {
+                    let mut st = state().lock().unwrap();
+                    let len = st.parties.get(&uuid).map_or(0, Vec::len);
+                    if ia < len && ib < len && ia != ib {
+                        st.parties.get_mut(&uuid).unwrap().swap(ia, ib);
+                        for act in st.active.values_mut() {
+                            if act.owner == uuid {
+                                if act.slot == ia {
+                                    act.slot = ib;
+                                } else if act.slot == ib {
+                                    act.slot = ia;
+                                }
+                            }
+                        }
+                        Some(st.parties[&uuid].clone())
+                    } else {
+                        None
+                    }
+                };
+                if let Some(s) = snap {
+                    save_list_disk(host, party_path(uuid), &s);
+                    sync_player(host, player);
+                }
+            }
+        }
+        OP_RENAME_BEAST => {
+            let mut idx = 1;
+            if let Some(&slot_u8) = data.get(idx) {
+                idx += 1;
+                if let Some(new_name) = get_str(data, &mut idx) {
+                    let clean: String = new_name.trim().chars().take(20).collect();
+                    if !clean.is_empty() {
+                        let slot = usize::from(slot_u8);
+                        let (snap, ent_opt, lv, shiny) = {
+                            let mut st = state().lock().unwrap();
+                            let party = st.parties.entry(uuid).or_default();
+                            let mut info = (None, 1u16, false);
+                            if let Some(b) = party.get_mut(slot) {
+                                b.name = clean.clone();
+                                info = (None, b.level, b.shiny);
+                            }
+                            let snap = party.clone();
+                            for a in st.active.values() {
+                                if a.owner == uuid && a.slot == slot {
+                                    info.0 = Some(a.entity);
+                                }
+                            }
+                            (snap, info.0, info.1, info.2)
+                        };
+                        if let Some(e) = ent_opt {
+                            let star = if shiny { "§6★ " } else { "" };
+                            let _ = e.set_custom_name(host, Some(Text::literal(format!("{star}§b{clean} §7Nv.{lv}"))));
+                        }
+                        save_list_disk(host, party_path(uuid), &snap);
+                        let _ = player.action_bar(host, Text::literal(format!("§aApodo cambiado a: {clean}")));
+                        sync_player(host, player);
+                    }
+                }
+            }
+        }
+        OP_HEAL_MACHINE_START => start_healing_machine(host, player),
+        OP_PROPOSE_TRADE => {
+            if let (Some(&slot), Some(&peer_idx)) = (data.get(1), data.get(2)) {
+                let peers: Vec<PlayerRef> = host
+                    .players()
+                    .server_players()
+                    .into_iter()
+                    .filter(|p| p.uuid() != uuid)
+                    .collect();
+                if let Some(&target_p) = peers.get(usize::from(peer_idx)) {
+                    let my_name = player.name(host).unwrap_or_else(|| "Entrenador".into());
+                    let b_opt = state()
+                        .lock()
+                        .unwrap()
+                        .parties
+                        .get(&uuid)
+                        .and_then(|p| p.get(usize::from(slot)).cloned());
+                    if let Some(b) = b_opt {
+                        state().lock().unwrap().pending_trades.insert(
+                            target_p.uuid(),
+                            TradeOffer {
+                                from: uuid,
+                                from_name: my_name.clone(),
+                                from_slot: usize::from(slot),
+                                beast_name: b.name.clone(),
+                                beast_level: b.level,
+                            },
+                        );
+                        send_toast(
+                            host,
+                            target_p,
+                            0xFF38_BDF8,
+                            &format!("⇄ {} ofrece intercambio!", my_name),
+                            &format!("Ofrece {} (Nv.{}) · Abre [R] para aceptar", b.name, b.level),
+                        );
+                        let _ = player.action_bar(host, Text::literal("§bSolicitud de intercambio enviada."));
+                        sync_player(host, target_p);
+                    }
+                }
+            }
+        }
+        OP_ACCEPT_TRADE => {
+            if let Some(&my_slot) = data.get(1) {
+                let my_slot = usize::from(my_slot);
+                let offer = state().lock().unwrap().pending_trades.remove(&uuid);
+                if let Some(off) = offer {
+                    // Recall both players' beasts before swapping
+                    if let Some(other_p) = host.player(off.from) {
+                        deploy_or_recall(host, player, my_slot, false);
+                        deploy_or_recall(host, other_p, off.from_slot, false);
+                        let done = {
+                            let mut st = state().lock().unwrap();
+                            ensure_player_loaded(host, &mut st, uuid);
+                            ensure_player_loaded(host, &mut st, off.from);
+                            let ok1 = st.parties.get(&uuid).is_some_and(|p| my_slot < p.len());
+                            let ok2 = st.parties.get(&off.from).is_some_and(|p| off.from_slot < p.len());
+                            if ok1 && ok2 {
+                                let mut b1 = st.parties.get_mut(&uuid).unwrap().remove(my_slot);
+                                let mut b2 = st.parties.get_mut(&off.from).unwrap().remove(off.from_slot);
+                                b1.active = false;
+                                b2.active = false;
+                                st.bestiaries.entry(uuid).or_default().insert(b2.kind.clone());
+                                st.bestiaries.entry(off.from).or_default().insert(b1.kind.clone());
+                                st.parties.get_mut(&uuid).unwrap().insert(my_slot, b2);
+                                st.parties.get_mut(&off.from).unwrap().insert(off.from_slot, b1);
+                                Some((
+                                    st.parties[&uuid].clone(),
+                                    st.parties[&off.from].clone(),
+                                    st.bestiaries[&uuid].clone(),
+                                    st.bestiaries[&off.from].clone(),
+                                ))
+                            } else {
+                                None
+                            }
+                        };
+                        if let Some((p1, p2, bs1, bs2)) = done {
+                            save_list_disk(host, party_path(uuid), &p1);
+                            save_list_disk(host, party_path(off.from), &p2);
+                            save_bestiary_disk(host, uuid, &bs1);
+                            save_bestiary_disk(host, off.from, &bs2);
+                            send_toast(host, player, 0xFF4A_DE80, "⇄ ¡INTERCAMBIO COMPLETADO!", "Nuevo compañero en tu equipo");
+                            send_toast(host, other_p, 0xFF4A_DE80, "⇄ ¡INTERCAMBIO COMPLETADO!", "Nuevo compañero en tu equipo");
+                            sync_player(host, player);
+                            sync_player(host, other_p);
+                        }
+                    }
+                }
+            }
+        }
+        OP_DECLINE_TRADE => {
+            state().lock().unwrap().pending_trades.remove(&uuid);
+            sync_player(host, player);
+        }
+        OP_CHALLENGE_DUEL => {
+            if let Some(&peer_idx) = data.get(1) {
+                let peers: Vec<PlayerRef> = host
+                    .players()
+                    .server_players()
+                    .into_iter()
+                    .filter(|p| p.uuid() != uuid)
+                    .collect();
+                if let Some(&target_p) = peers.get(usize::from(peer_idx)) {
+                    let my_name = player.name(host).unwrap_or_else(|| "Entrenador".into());
+                    state()
+                        .lock()
+                        .unwrap()
+                        .pending_duels
+                        .insert(target_p.uuid(), (uuid, my_name.clone()));
+                    send_toast(
+                        host,
+                        target_p,
+                        0xFFFF_5C6C,
+                        &format!("⚔ {} te reta a un DUELO!", my_name),
+                        "Abre [R] para aceptar (amistoso, hasta 1 HP)",
+                    );
+                    let _ = player.action_bar(host, Text::literal("§eReto de duelo enviado."));
+                    sync_player(host, target_p);
+                }
+            }
+        }
+        OP_ACCEPT_DUEL => {
+            let req = state().lock().unwrap().pending_duels.remove(&uuid);
+            if let Some((chal_id, chal_name)) = req
+                && let Some(chal_p) = host.player(chal_id)
+            {
+                let my_name = player.name(host).unwrap_or_else(|| "Entrenador".into());
+                // Deploy both players' lead conscious beast automatically!
+                let s1 = find_first_conscious_slot(uuid);
+                let s2 = find_first_conscious_slot(chal_id);
+                if let (Some(sl1), Some(sl2)) = (s1, s2) {
+                    let e1 = deploy_or_recall(host, player, sl1, true);
+                    let e2 = deploy_or_recall(host, chal_p, sl2, true);
+                    if let (Some(ent1), Some(ent2)) = (e1, e2) {
+                        let mut st = state().lock().unwrap();
+                        st.active_duels.retain(|d| d.p1 != uuid && d.p2 != uuid && d.p1 != chal_id && d.p2 != chal_id);
+                        st.active_duels.push(ActiveDuel {
+                            p1: chal_id,
+                            p2: uuid,
+                            p1_name: chal_name.clone(),
+                            p2_name: my_name.clone(),
+                        });
+                        if let Some(a1) = st.active.get_mut(&ent1.id()) {
+                            a1.forced_target = Some(ent2);
+                        }
+                        if let Some(a2) = st.active.get_mut(&ent2.id()) {
+                            a2.forced_target = Some(ent1);
+                        }
+                        drop(st);
+                        send_toast(host, player, 0xFFFF_5C6C, "⚔ ¡COMIENZA EL DUELO 1v1!", &format!("{chal_name} vs {my_name}"));
+                        send_toast(host, chal_p, 0xFFFF_5C6C, "⚔ ¡COMIENZA EL DUELO 1v1!", &format!("{chal_name} vs {my_name}"));
+                        sync_player(host, player);
+                        sync_player(host, chal_p);
+                    }
+                } else {
+                    let _ = player.action_bar(host, Text::literal("§cAmbos entrenadores necesitan al menos 1 bestia consciente."));
+                }
+            }
+        }
+        OP_DECLINE_DUEL => {
+            state().lock().unwrap().pending_duels.remove(&uuid);
+            sync_player(host, player);
+        }
+        _ => {}
+    }
+}
+
+fn find_first_conscious_slot(uuid: u128) -> Option<usize> {
+    let st = state().lock().unwrap();
+    st.parties
+        .get(&uuid)?
+        .iter()
+        .position(|b| !b.is_fainted())
+}
+
+// === Custom Weapons & Consumables ===
+pub fn on_right_click_custom_item(host: &mut dyn ServerHost, player: PlayerRef, item: ItemKey) -> bool {
+    let Some(keys) = KEYS.get().copied() else { return false };
+    let uuid = player.uuid();
+
+    // Astral Staff: fires an 18-block astral bolt + reduces active beast special CD by 35%!
+    if item == keys.astral_staff {
+        let p_ent = player.entity();
+        let Some(level) = p_ent.level(host) else { return false };
+        let eye = p_ent.eye_position(host).unwrap_or([0.0; 3]);
+        let rot = p_ent.rotation(host).unwrap_or([0.0; 2]);
+        let dir = look_direction(rot[0], rot[1]);
+        for step in 1..=14 {
+            let d = f64::from(step) * 1.25;
+            let pt = [eye[0] + dir[0] * d, eye[1] + dir[1] * d, eye[2] + dir[2] * d];
+            let _ = level.send_particles(host, &ParticleOptions::simple(keys.p_witch), None, pt, [0.12, 0.12, 0.12], 0.02, 3);
+        }
+        let to = [eye[0] + dir[0] * 18.0, eye[1] + dir[1] * 18.0, eye[2] + dir[2] * 18.0];
+        if let Some(hits) = level.ray_trace_entities(host, eye, to, 0.9, Some(p_ent)) {
+            let active_ids: HashSet<u32> = state().lock().unwrap().active.keys().copied().collect();
+            for h in hits {
+                if active_ids.contains(&h.entity.id()) {
+                    continue;
+                }
+                if LivingRef::new(h.entity).alive(host).unwrap_or(false) {
+                    let _ = h.entity.hurt(host, "minecraft:magic", 7.5, Some(p_ent), Some(p_ent));
+                    if let Some(hp) = h.entity.position(host) {
+                        let _ = level.send_particles(host, &ParticleOptions::simple(keys.p_end_rod), None, [hp[0], hp[1] + 1.0, hp[2]], [0.5, 0.5, 0.5], 0.1, 16);
+                    }
+                    break;
+                }
+            }
+        }
+        // Refund 35% of active beast's special cooldown!
+        {
+            let mut st = state().lock().unwrap();
+            let now = st.tick;
+            for a in st.active.values_mut() {
+                if a.owner == uuid && a.special_ready_tick > now {
+                    let rem = a.special_ready_tick - now;
+                    a.special_ready_tick = now + (rem * 65) / 100;
+                }
+            }
+        }
+        let _ = player.play_sound(host, "minecraft:entity.illusioner.cast_spell", SoundSource::Players, 0.8, 1.35);
+        sync_player(host, player);
+        return true;
+    }
+
+    // XP Candy: grants +150 XP to active companion!
+    if item == keys.xp_candy {
+        let active_slot = state()
+            .lock()
+            .unwrap()
+            .active
+            .values()
+            .find(|a| a.owner == uuid)
+            .map(|a| (a.slot, a.entity));
+        if let Some((slot, ent)) = active_slot {
+            consume_one_item(host, player, keys.xp_candy);
+            award_xp_to_slot(host, player, slot, Some(ent), 150);
+            let _ = player.play_sound(host, "minecraft:entity.experience_orb.pickup", SoundSource::Players, 0.9, 1.5);
+            return true;
+        } else {
+            let _ = player.action_bar(host, Text::literal("§eSaca primero a un compañero con [G] para darle el Caramelo de XP."));
+            return true;
+        }
+    }
+
+    // Beast Saddle: mount deployed beast!
+    if item == keys.saddle {
+        let slot = state()
+            .lock()
+            .unwrap()
+            .active
+            .values()
+            .find(|a| a.owner == uuid)
+            .map_or(0, |a| a.slot);
+        toggle_mount(host, player, slot);
+        return true;
+    }
+
+    false
+}
+
+/// Handles Alpha Blade marking (+25% beast damage) and Tamer Whip False Swipe (never kills wild mobs — leaves at 1 HP!).
+pub fn on_attack_entity(host: &mut dyn ServerHost, target_id: u32) -> bool {
+    let Some(keys) = KEYS.get().copied() else { return false };
+    let Some(target) = host.entity(target_id) else { return false };
+    let t_pos = target.position(host).unwrap_or([0.0; 3]);
+
+    // Find closest player attacking this target
+    let attacker = host
+        .players()
+        .server_players()
+        .into_iter()
+        .filter_map(|p| {
+            let pp = p.entity().position(host)?;
+            let d2 = dist_sq(pp, t_pos);
+            (d2 <= 49.0).then_some((d2, p))
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, p)| p);
+    let Some(player) = attacker else { return false };
+
+    let held = LivingRef::new(player.entity()).hand_item(host, Hand::Main);
+    let Some(stack) = held else { return false };
+
+    // Tamer Whip: FALSE SWIPE! Always leaves wild catchable mobs at >= 1.0 HP!
+    if stack.item() == keys.tamer_whip {
+        let liv = LivingRef::new(target);
+        if let Some(hp) = liv.health(host) {
+            let dmg = 5.0f32.min((hp - 1.0).max(0.0));
+            if dmg > 0.05 {
+                let _ = liv.set_health(host, (hp - dmg).max(1.0));
+            }
+            if let Some(level) = target.level(host) {
+                let _ = level.send_particles(host, &ParticleOptions::simple(keys.p_crit), None, [t_pos[0], t_pos[1] + 0.9, t_pos[2]], [0.3, 0.3, 0.3], 0.1, 8);
+            }
+            let _ = player.play_sound(host, "minecraft:entity.fishing_bobber.retrieve", SoundSource::Players, 0.9, 1.3);
+            let _ = player.action_bar(host, Text::literal("§eLátigo de Domador (Falsotortazo): debilitado sin matar!"));
+            return true; // cancel vanilla hit so it never kills!
+        }
+    }
+
+    // Alpha Blade: mark enemy so beasts deal +25% bonus damage for 10s!
+    if stack.item() == keys.beast_blade {
+        let now = state().lock().unwrap().tick;
+        let mut st = state().lock().unwrap();
+        let entry = st.wild_mobs.entry(target_id).or_insert(WildMobMeta {
+            level: 1,
+            next_ability_tick: now + 180,
+            alert_text: String::new(),
+            alert_until: 0,
+            marked_until: 0,
+        });
+        entry.marked_until = now + 200;
+        let _ = player.action_bar(host, Text::literal("§b✦ Objetivo marcado por Espada Alfa (+25% daño de Bestias)"));
+    }
+
+    false
+}
+
+fn award_xp_to_slot(
+    host: &mut dyn ServerHost,
+    player: PlayerRef,
+    slot: usize,
+    ent_opt: Option<EntityRef>,
+    base_xp: u32,
+) {
+    let uuid = player.uuid();
+    let buffs = compute_trainer_buffs(host, player);
+    let cfg = ensure_config_loaded(host);
+    let xp = ((base_xp as f32) * buffs.xp_mult * cfg.xp_multiplier).round().max(1.0) as u32;
+
+    let (leveled, new_lv, bname, max_hp, rank, shiny, snap) = {
+        let mut st = state().lock().unwrap();
+        let party = st.parties.entry(uuid).or_default();
+        if let Some(b) = party.get_mut(slot) {
+            let lv = b.add_xp(xp);
+            (lv, b.level, b.name.clone(), b.max_hp, b.rank(), b.shiny, party.clone())
+        } else {
+            return;
+        }
+    };
+    save_list_disk(host, party_path(uuid), &snap);
+    if leveled {
+        if let Some(ent) = ent_opt {
+            let liv = LivingRef::new(ent);
+            let eff_max = (max_hp * buffs.hp_mult).clamp(8.0, 600.0);
+            let _ = liv.set_attribute_base(host, "minecraft:max_health", f64::from(eff_max));
+            let sc = match rank {
+                2 => 1.30,
+                1 => 1.15,
+                _ => 1.0,
+            };
+            let _ = liv.set_attribute_base(host, "minecraft:scale", sc);
+            let star = if shiny { "§6★ " } else { "" };
+            let _ = ent.set_custom_name(host, Some(Text::literal(format!("{star}§b{bname} §7Nv.{new_lv}"))));
+        }
+        let _ = player.play_sound(host, "minecraft:entity.player.levelup", SoundSource::Players, 0.9, 1.3);
+        let subtitle = if new_lv == 20 {
+            "¡ASCENDIÓ A RANGO ALFA! (+Tamaño y Stats)"
+        } else if new_lv == 35 {
+            "¡ASCENDIÓ A RANGO LEGENDARIO!"
+        } else {
+            "Stats y vida máxima aumentados"
+        };
+        send_toast(host, player, 0xFFFA_CC15, &format!("★ ¡{bname} subió a Nv.{new_lv}!"), subtitle);
+    }
+    sync_player(host, player);
+}
+
+// === Living Death (Faint Protection + Duel Victory!) ===
+pub fn on_living_death(host: &mut dyn ServerHost, entity_id: u32) -> bool {
+    let Some(keys) = KEYS.get().copied() else { return false };
+
+    let active_hit = {
+        let mut st = state().lock().unwrap();
+        st.wild_mobs.remove(&entity_id);
+        st.active.remove(&entity_id)
+    };
+
+    let Some(act) = active_hit else {
+        return false;
+    };
+
+    // Faint protection: cancel death, set to 1 HP, recall to ball — must heal at Healing Machine!
+    if let Some(pos) = act.entity.position(host)
+        && let Some(level) = act.entity.level(host)
+    {
+        let _ = level.send_particles(host, &ParticleOptions::simple(keys.p_cloud), None, [pos[0], pos[1] + 0.7, pos[2]], [0.5, 0.5, 0.5], 0.08, 22);
+    }
+    if let Some(owner_p) = host.player(act.owner) {
+        let _ = owner_p.entity().stop_riding(host);
+    }
+    let _ = act.entity.discard(host);
+
+    let (bname, snap, duel_winner) = {
+        let mut st = state().lock().unwrap();
+        let mut bname = String::from("Tu compañero");
+        let party = st.parties.entry(act.owner).or_default();
+        if let Some(b) = party.get_mut(act.slot) {
+            b.active = false;
+            b.hp = 1.0;
+            bname = b.name.clone();
+        }
+        let snap = party.clone();
+
+        // Check if this finished an active friendly 1v1 Duel!
+        let mut winner = None;
+        if let Some(idx) = st.active_duels.iter().position(|d| d.p1 == act.owner || d.p2 == act.owner) {
+            let d = st.active_duels.remove(idx);
+            let win_id = if d.p1 == act.owner { d.p2 } else { d.p1 };
+            let win_name = if d.p1 == act.owner { d.p2_name } else { d.p1_name };
+            winner = Some((win_id, win_name, act.owner));
+        }
+        (bname, snap, winner)
+    };
+
+    save_list_disk(host, party_path(act.owner), &snap);
+    if let Some(owner_p) = host.player(act.owner) {
+        send_toast(
+            host,
+            owner_p,
+            0xFFFF_5C6C,
+            &format!("¡{bname} fue debilitado!"),
+            "Volvió a su esfera (1 HP) · Cúralo en la Máquina de Curación",
+        );
+        sync_player(host, owner_p);
+    }
+    if let Some((win_id, win_name, _)) = duel_winner
+        && let Some(wp) = host.player(win_id)
+    {
+        send_toast(host, wp, 0xFFFF_D700, "🏆 ¡GANASTE EL DUELO!", &format!("¡Victoria para {win_name}!"));
+        sync_player(host, wp);
+    }
+    true
+}
+
+// === Nightfall Cinematic Trigger ===
+fn check_nightfall_cinematic(host: &mut dyn ServerHost, level: LevelRef) {
+    let cfg = ensure_config_loaded(host);
+    if !cfg.nightfall_cinematic {
+        return;
+    }
+    let Some(day_time) = level.day_time(host) else { return };
+    let day = day_time / 24000;
+    let time_of_day = day_time % 24000;
+    // Trigger once per night when dusk crosses 13000..13600!
+    if !(13000..=13600).contains(&time_of_day) {
+        return;
+    }
+    {
+        let mut st = state().lock().unwrap();
+        if st.last_night_day == day {
+            return;
+        }
+        st.last_night_day = day;
+    }
+
+    let players = host.players().server_players();
+    if players.is_empty() {
+        return;
+    }
+
+    let mut summaries = Vec::new();
+    for p in &players {
+        let uuid = p.uuid();
+        let pname = p.name(host).unwrap_or_else(|| "Entrenador".into());
+        // Deploy lead conscious beast in DEFENDER mode!
+        let existing_slot = state()
+            .lock()
+            .unwrap()
+            .active
+            .values()
+            .find(|a| a.owner == uuid)
+            .map(|a| (a.slot, a.entity));
+        let deployed = match existing_slot {
+            Some((sl, ent)) => Some((sl, ent)),
+            None => find_first_conscious_slot(uuid)
+                .and_then(|sl| deploy_or_recall(host, *p, sl, true).map(|e| (sl, e))),
+        };
+        if let Some((sl, ent)) = deployed {
+            let b = {
+                let mut st = state().lock().unwrap();
+                if let Some(party) = st.parties.get_mut(&uuid)
+                    && let Some(b) = party.get_mut(sl)
+                {
+                    b.order = BeastOrder::Defend;
+                    Some(b.clone())
+                } else {
+                    None
+                }
+            };
+            if let Some(beast) = b {
+                summaries.push(PeerSummary {
+                    name: pname,
+                    lead_kind: beast.kind,
+                    lead_name: beast.name,
+                    lead_level: beast.level,
+                    lead_shiny: beast.shiny,
+                    entity_id: ent.id(),
+                });
+            }
+        }
+    }
+
+    if summaries.is_empty() {
+        return;
+    }
+
+    let payload = encode_nightfall(&NightfallPacket {
+        duration_ticks: 90, // 4.5 seconds cinematic!
+        players: summaries,
+    });
+    for p in players {
+        let _ = p.play_sound(host, "minecraft:block.bell.resonate", SoundSource::Ambient, 0.9, 0.85);
+        let _ = p.send_payload(host, &PayloadId(PAYLOAD_S2C.into()), PayloadBytes(payload.clone()));
+    }
+}
+
+// === Custom Biome Wildlife & Monster Spawner (works on EXISTING worlds!) ===
+pub fn on_custom_spawner_tick(host: &mut dyn ServerHost, dimension: &str, spawn_enemies: bool) {
+    let now = state().lock().unwrap().tick;
+    {
+        let mut st = state().lock().unwrap();
+        if now < st.last_spawner_tick + 160 {
+            // Every 8 seconds
+            return;
+        }
+        st.last_spawner_tick = now;
+    }
+    let Some(level) = host.level(dimension) else { return };
+    let players = host.players().server_players();
+    if players.is_empty() {
+        return;
+    }
+    let day_time = level.day_time(host).unwrap_or(6000);
+    let is_night = (day_time % 24000) >= 13000 && (day_time % 24000) <= 23000;
+
+    for p in players {
+        let p_ent = p.entity();
+        let Some(plvl) = p_ent.level(host) else { continue };
+        let Some(p_pos) = p_ent.position(host) else { continue };
+
+        // Density cap: skip if already >= 6 custom PokeBeasts within 48 blocks
+        let min = [p_pos[0] - 48.0, p_pos[1] - 20.0, p_pos[2] - 48.0];
+        let max = [p_pos[0] + 48.0, p_pos[1] + 24.0, p_pos[2] + 48.0];
+        let mut custom_count = 0usize;
+        if let Some(ents) = plvl.entities_in(host, min, max) {
+            for e in ents {
+                if let Some(k) = e.kind(host)
+                    && k.id(host).starts_with("poke_beasts:")
+                {
+                    custom_count += 1;
+                }
+            }
+        }
+        if custom_count >= 6 {
+            continue;
+        }
+
+        let (angle, dist, roll) = {
+            let mut st = state().lock().unwrap();
+            let a = rand_f32(&mut st) * std::f32::consts::TAU;
+            let d = 18.0 + rand_f32(&mut st) * 20.0;
+            let r = next_rand(&mut st);
+            (f64::from(a), f64::from(d), r)
+        };
+        let sx = (p_pos[0] + angle.cos() * dist).round() as i32;
+        let sz = (p_pos[2] + angle.sin() * dist).round() as i32;
+        let sy = p_pos[1].round() as i32;
+
+        // Find a safe air spot above a solid block (or water for Shark)
+        let biome = plvl.biome_at(host, [sx, sy, sz]).unwrap_or_default();
+        let species_id = pick_biome_custom_creature(dimension, &biome, is_night, spawn_enemies, roll);
+        let Some(sid) = species_id else { continue };
+        let Some(ekey) = host.entity_type_key(sid) else { continue };
+
+        let mut spawn_y = None;
+        for dy in -6..=8 {
+            let y = sy + dy;
+            let here = plvl.block_state(host, [sx, y, sz]).map(|s| s.block().id(host));
+            let below = plvl.block_state(host, [sx, y - 1, sz]).map(|s| s.block().id(host));
+            if sid == "poke_beasts:shark" {
+                if here.as_deref() == Some("minecraft:water") {
+                    spawn_y = Some(f64::from(y));
+                    break;
+                }
+            } else if matches!(here.as_deref(), Some("minecraft:air" | "minecraft:short_grass" | "minecraft:snow"))
+                && !matches!(below.as_deref(), None | Some("minecraft:air" | "minecraft:water" | "minecraft:lava"))
+            {
+                spawn_y = Some(f64::from(y) + 0.1);
+                break;
+            }
+        }
+        if let Some(y) = spawn_y {
+            let _ = plvl.spawn_mob(
+                host,
+                ekey,
+                [f64::from(sx) + 0.5, y, f64::from(sz) + 0.5],
+                SpawnReason::Natural,
+            );
+        }
+    }
+}
+
+fn pick_biome_custom_creature(
+    dim: &str,
+    biome: &str,
+    is_night: bool,
+    spawn_enemies: bool,
+    roll: u64,
+) -> Option<&'static str> {
+    if dim == "minecraft:the_nether" {
+        return spawn_enemies.then_some("poke_beasts:magma_drake");
+    }
+    if is_night && spawn_enemies && roll % 3 == 0 {
+        if biome.contains("snow") || biome.contains("ice") || biome.contains("frozen") {
+            return Some("poke_beasts:frost_golem");
+        }
+        if biome.contains("peak") || biome.contains("mountain") || biome.contains("hill") || biome.contains("windswept") {
+            return Some("poke_beasts:storm_griffin");
+        }
+        return Some(match roll % 5 {
+            0 => "poke_beasts:magma_drake",
+            1 => "poke_beasts:storm_griffin",
+            2 => "poke_beasts:frost_golem",
+            _ => "poke_beasts:shadow_stalker",
+        });
+    }
+    if biome.contains("ocean") {
+        return Some("poke_beasts:shark");
+    }
+    if biome.contains("savanna") {
+        return Some(match roll % 3 {
+            0 => "poke_beasts:giraffe",
+            1 => "poke_beasts:lion",
+            _ => "poke_beasts:elephant",
+        });
+    }
+    if biome.contains("jungle") || biome.contains("bamboo") {
+        return Some("poke_beasts:tiger");
+    }
+    if biome.contains("swamp") || biome.contains("mangrove") || biome.contains("river") {
+        return Some(if roll % 2 == 0 {
+            "poke_beasts:crocodile"
+        } else {
+            "poke_beasts:capybara"
+        });
+    }
+    if biome.contains("snow") || biome.contains("ice") || biome.contains("frozen") {
+        return Some("poke_beasts:penguin");
+    }
+    if biome.contains("forest") || biome.contains("taiga") || biome.contains("grove") {
+        return Some(if roll % 3 == 0 {
+            "poke_beasts:eagle"
+        } else {
+            "poke_beasts:forest_bear"
+        });
+    }
+    // Plains / hills / general overworld
+    Some(match roll % 5 {
+        0 => "poke_beasts:eagle",
+        1 => "poke_beasts:giraffe",
+        2 => "poke_beasts:lion",
+        3 => "poke_beasts:capybara",
+        _ => "poke_beasts:forest_bear",
+    })
+}
+
+// === Main Server Tick: AI, Wild Scaling, Wild Abilities, Hostiles Attacking Beasts, Floating Bars ===
+pub fn on_level_tick_post(host: &mut dyn ServerHost, level: LevelRef) {
+    let Some(keys) = KEYS.get().copied() else { return };
+    let is_overworld = host.level("minecraft:overworld") == Some(level);
+
+    let now = {
+        let mut st = state().lock().unwrap();
+        if is_overworld {
+            st.tick = st.tick.wrapping_add(1);
+        }
+        st.tick
+    };
+
+    if is_overworld {
+        process_pending_captures(host);
+        process_healing_machines(host);
+        if now.is_multiple_of(20) {
+            check_nightfall_cinematic(host, level);
+        }
+    }
+
+    // Run combat AI, wild scaling & floating bar broadcast every 4 ticks (5Hz)!
+    if !now.is_multiple_of(4) {
+        return;
+    }
+    let cfg = ensure_config_loaded(host);
+
+    // 1) Compute average/max beast level of online players for wild monster scaling!
+    let online_players = host.players().server_players();
+    let max_party_lv: u16 = {
+        let st = state().lock().unwrap();
+        online_players
+            .iter()
+            .filter_map(|p| st.parties.get(&p.uuid()))
+            .flat_map(|party| party.iter().map(|b| b.level))
+            .max()
+            .unwrap_or(1)
+    };
+
+    // 2) Active Beasts AI + Sync HP + Alpha Boots Resistance Aura
+    let snapshot: Vec<(u32, ActiveBeast, BeastEntry)> = {
+        let st = state().lock().unwrap();
+        st.active
+            .iter()
+            .filter_map(|(&eid, act)| {
+                let b = st.parties.get(&act.owner)?.get(act.slot)?.clone();
+                Some((eid, act.clone(), b))
+            })
+            .collect()
+    };
+
+    let active_ids: HashMap<u32, u128> = snapshot.iter().map(|(id, a, _)| (*id, a.owner)).collect();
+
+    for (eid, mut act, beast) in snapshot {
+        let Some(b_lvl) = act.entity.level(host) else { continue };
+        if b_lvl != level {
+            continue;
+        }
+        let Some(b_pos) = act.entity.position(host) else { continue };
+        let Some(owner_p) = host.player(act.owner) else { continue };
+        let owner_ent = owner_p.entity();
+        let buffs = compute_trainer_buffs(host, owner_p);
+
+        // Alpha Boots passive Resistance Aura!
+        if buffs.resistance_aura
+            && now.is_multiple_of(40)
+            && let Some(res) = keys.e_resistance
+        {
+            let eff = ActiveEffect::new(res, 60, 0, true, false, false);
+            let _ = LivingRef::new(owner_ent).add_effect(host, &eff);
+            let _ = LivingRef::new(act.entity).add_effect(host, &eff);
+        }
+
+        // Shiny golden sparkle particles!
+        if beast.shiny && now.is_multiple_of(12) {
+            let _ = b_lvl.send_particles(
+                host,
+                &ParticleOptions::simple(keys.p_happy),
+                None,
+                [b_pos[0], b_pos[1] + 0.9, b_pos[2]],
+                [0.4, 0.4, 0.4],
+                0.02,
+                3,
+            );
+        }
+
+        // Sync live HP back to party model
+        if let Some(cur_hp) = LivingRef::new(act.entity).health(host) {
+            let mut st = state().lock().unwrap();
+            if let Some(p) = st.parties.get_mut(&act.owner)
+                && let Some(e) = p.get_mut(act.slot)
+            {
+                e.hp = (cur_hp / buffs.hp_mult).clamp(1.0, e.max_hp);
+            }
+        }
+
+        // If player is riding this beast, mount steering handles movement!
+        if act.mounted {
+            continue;
+        }
+
+        let mob = MobRef::new(act.entity);
+        if act.attack_cd > 0 {
+            act.attack_cd -= 1;
+        }
+
+        // Check active duel opponent!
+        let duel_opp = {
+            let st = state().lock().unwrap();
+            st.active_duels
+                .iter()
+                .find(|d| d.p1 == act.owner || d.p2 == act.owner)
+                .map(|d| if d.p1 == act.owner { d.p2 } else { d.p1 })
+        };
+
+        // Target selection
+        let mut target: Option<EntityRef> = None;
+        if let Some(ft) = act.forced_target {
+            if LivingRef::new(ft).alive(host).unwrap_or(false)
+                && ft.position(host).is_some_and(|tp| dist_sq(b_pos, tp) <= 900.0)
+            {
+                target = Some(ft);
+            } else {
+                act.forced_target = None;
+            }
+        }
+
+        if target.is_none() && beast.order != BeastOrder::Stay {
+            let radius = if beast.order == BeastOrder::Attack { 18.0 } else { 12.0 };
+            let min = [b_pos[0] - radius, b_pos[1] - 6.0, b_pos[2] - radius];
+            let max = [b_pos[0] + radius, b_pos[1] + 8.0, b_pos[2] + radius];
+            if let Some(nearby) = b_lvl.entities_in(host, min, max) {
+                let mut best: Option<(f64, EntityRef)> = None;
+                for e in nearby {
+                    if e.id() == eid || e.id() == owner_ent.id() {
+                        continue;
+                    }
+                    if !LivingRef::new(e).alive(host).unwrap_or(false) {
+                        continue;
+                    }
+                    // Co-op ally protection: NEVER target another player or non-duel ally beast!
+                    if let Some(&other_owner) = active_ids.get(&e.id()) {
+                        if duel_opp != Some(other_owner) {
+                            continue;
+                        }
+                    } else if let Some(k) = e.kind(host) {
+                        if !is_hostile_mob(&k.id(host)) {
+                            continue;
+                        }
+                    } else {
+                        continue;
+                    }
+                    if let Some(ep) = e.position(host) {
+                        let d2 = dist_sq(b_pos, ep);
+                        if best.is_none_or(|(bd, _)| d2 < bd) {
+                            best = Some((d2, e));
+                        }
+                    }
+                }
+                target = best.map(|(_, e)| e);
+            }
+        }
+
+        if let Some(tgt) = target
+            && let Some(t_pos) = tgt.position(host)
+        {
+            let d2 = dist_sq(b_pos, t_pos);
+            let sp = find_species(&beast.kind);
+            let is_ranged = sp.is_some_and(|s| s.is_ranged);
+            let reach_sq = if is_ranged { 110.0 } else { 8.5 };
+            let move_spd = 1.35 * f64::from(buffs.speed_mult * beast.nature.speed_mult());
+
+            let _ = mob.look_at(host, [t_pos[0], t_pos[1] + 0.9, t_pos[2]]);
+            if !is_ranged || d2 > 64.0 {
+                let _ = mob.move_to(host, t_pos, move_spd);
+            }
+            let _ = mob.set_target(host, Some(LivingRef::new(tgt)));
+
+            if d2 <= reach_sq && act.attack_cd == 0 {
+                let def_el = tgt
+                    .kind(host)
+                    .map_or(crate::species::Element::Shadow, |k| element_of(&k.id(host)));
+                let el_mult = beast.element().multiplier_against(def_el);
+                let mark_mult = {
+                    let st = state().lock().unwrap();
+                    if st.wild_mobs.get(&tgt.id()).is_some_and(|m| now <= m.marked_until) {
+                        1.25
+                    } else {
+                        1.0
+                    }
+                };
+                let dmg = beast.atk * buffs.dmg_mult * el_mult * mark_mult;
+                let _ = tgt.hurt(host, "minecraft:mob_attack", dmg, Some(act.entity), Some(owner_ent));
+
+                if is_ranged {
+                    // Draw a visual projectile particle trail from beast to target!
+                    for s in 1..=5 {
+                        let f = f64::from(s) / 5.0;
+                        let pt = [
+                            b_pos[0] + (t_pos[0] - b_pos[0]) * f,
+                            b_pos[1] + 0.8 + (t_pos[1] - b_pos[1]) * f,
+                            b_pos[2] + (t_pos[2] - b_pos[2]) * f,
+                        ];
+                        let _ = b_lvl.send_particles(host, &ParticleOptions::simple(keys.p_end_rod), None, pt, [0.1, 0.1, 0.1], 0.02, 2);
+                    }
+                }
+                let _ = b_lvl.send_particles(
+                    host,
+                    &ParticleOptions::simple(keys.p_crit),
+                    None,
+                    [t_pos[0], t_pos[1] + 0.9, t_pos[2]],
+                    [0.35, 0.35, 0.35],
+                    0.12,
+                    9,
+                );
+                let _ = b_lvl.play_sound(host, "minecraft:entity.player.attack.strong", SoundSource::Neutral, 0.7, 1.15);
+                act.attack_cd = 4;
+
+                // XP award on kill (+ Co-op shared XP to nearby allied players!)
+                if !LivingRef::new(tgt).alive(host).unwrap_or(true) {
+                    let wlv = state().lock().unwrap().wild_mobs.get(&tgt.id()).map_or(1, |m| m.level);
+                    let xp_gain = 26 + u32::from(wlv) * 6;
+                    award_xp_to_slot(host, owner_p, act.slot, Some(act.entity), xp_gain);
+                    // Shared Co-op XP (65%) for nearby online allies!
+                    for ally in &online_players {
+                        if ally.uuid() != act.owner
+                            && let Some(ap) = ally.entity().position(host)
+                            && dist_sq(ap, b_pos) <= 400.0
+                        {
+                            let ally_active = state()
+                                .lock()
+                                .unwrap()
+                                .active
+                                .values()
+                                .find(|a| a.owner == ally.uuid())
+                                .map(|a| (a.slot, a.entity));
+                            if let Some((asl, aent)) = ally_active {
+                                award_xp_to_slot(host, *ally, asl, Some(aent), (xp_gain * 65) / 100);
+                            }
+                        }
+                    }
+                    act.forced_target = None;
+                }
+            }
+        } else if beast.order != BeastOrder::Stay {
+            // Follow owner closely (no lava rescue — purely standard distance follow!)
+            if let Some(op) = owner_ent.position(host) {
+                let d2 = dist_sq(b_pos, op);
+                if d2 > 625.0 {
+                    let _ = act.entity.teleport_to(host, [op[0] + 1.5, op[1] + 0.2, op[2] + 1.5], 0.0, 0.0);
+                } else if d2 > 14.0 {
+                    let _ = mob.move_to(host, op, 1.25 * f64::from(buffs.speed_mult));
+                }
+            }
+        } else {
+            let _ = mob.stop(host);
+        }
+
+        if let Some(entry) = state().lock().unwrap().active.get_mut(&eid) {
+            entry.forced_target = act.forced_target;
+            entry.attack_cd = act.attack_cd;
+        }
+    }
+
+    // 3) Hostile Mobs: Dynamic Scaling + Actively Attacking Captured Beasts + Wild Monster Special Abilities!
+    // 4) Simultaneously build & send `S2C_NEARBY_BARS` for floating 3D health bars!
+    let day_time = level.day_time(host).unwrap_or(6000);
+    let is_night = (day_time % 24000) >= 13000 && (day_time % 24000) <= 23000;
+
+    for p in &online_players {
+        let p_ent = p.entity();
+        let Some(p_pos) = p_ent.position(host) else { continue };
+        let Some(p_lvl) = p_ent.level(host) else { continue };
+        let buffs = compute_trainer_buffs(host, *p);
+        let held_ball = LivingRef::new(p_ent)
+            .hand_item(host, Hand::Main)
+            .and_then(|s| ball_kind_of(&keys, s.item()));
+
+        let min = [p_pos[0] - 26.0, p_pos[1] - 12.0, p_pos[2] - 26.0];
+        let max = [p_pos[0] + 26.0, p_pos[1] + 14.0, p_pos[2] + 26.0];
+        let Some(nearby) = p_lvl.entities_in(host, min, max) else { continue };
+
+        let mut bars = Vec::new();
+        for e in nearby {
+            let eid = e.id();
+            if eid == p_ent.id() {
+                continue;
+            }
+            let liv = LivingRef::new(e);
+            if !liv.alive(host).unwrap_or(false) {
+                continue;
+            }
+            let Some(epos) = e.position(host) else { continue };
+            let Some(kind_key) = e.kind(host) else { continue };
+            let kind_str = kind_key.id(host);
+            if kind_str == "minecraft:player" {
+                continue;
+            }
+            let eye_h = e.eye_height(host).unwrap_or(1.4);
+            let head_pos = [epos[0], epos[1] + eye_h + 0.55, epos[2]];
+
+            // Is this an active captured beast?
+            if let Some(&owner_id) = active_ids.get(&eid) {
+                let b_opt = {
+                    let st = state().lock().unwrap();
+                    st.active
+                        .get(&eid)
+                        .and_then(|a| st.parties.get(&owner_id)?.get(a.slot).cloned())
+                };
+                if let Some(b) = b_opt {
+                    let cur_hp = liv.health(host).unwrap_or(b.hp);
+                    let cur_max = liv.max_health(host).unwrap_or(b.max_hp);
+                    bars.push(NearbyBarInfo {
+                        entity_id: eid,
+                        pos: head_pos,
+                        name: b.name.clone(),
+                        hp: cur_hp,
+                        max_hp: cur_max,
+                        level: b.level,
+                        relation: if owner_id == p.uuid() {
+                            BarRelation::OwnBeast
+                        } else {
+                            BarRelation::AllyBeast
+                        },
+                        element: b.element(),
+                        shiny: b.shiny,
+                        catch_pct: 0,
+                        alert: String::new(),
+                    });
+                }
+                continue;
+            }
+
+            let hostile = is_hostile_mob(&kind_str);
+            let sp_opt = find_species(&kind_str);
+            if !hostile && sp_opt.is_none() {
+                continue;
+            }
+
+            // Dynamic wild monster level scaling + actively targeting nearby captured beasts + wild abilities!
+            let mut wild_lv = 1u16;
+            let mut alert_str = String::new();
+            if hostile {
+                let (wlv, fire_ability, alert_now) = {
+                    let mut st = state().lock().unwrap();
+                    let is_new = !st.wild_mobs.contains_key(&eid);
+                    if is_new {
+                        let variance = (next_rand(&mut st) % 5) as i32 - 2;
+                        let target_lv = if cfg.wild_monster_scaling {
+                            (i32::from(max_party_lv) + variance).clamp(1, i32::from(MAX_LEVEL)) as u16
+                        } else {
+                            1
+                        };
+                        st.wild_mobs.insert(
+                            eid,
+                            WildMobMeta {
+                                level: target_lv,
+                                next_ability_tick: now + 140 + (next_rand(&mut st) % 100),
+                                alert_text: String::new(),
+                                alert_until: 0,
+                                marked_until: 0,
+                            },
+                        );
+                    }
+                    let meta = st.wild_mobs.get_mut(&eid).unwrap();
+                    let do_ab = cfg.wild_monster_abilities && now >= meta.next_ability_tick;
+                    if do_ab {
+                        meta.next_ability_tick = now + 200; // every 10s
+                    }
+                    let al = if now <= meta.alert_until {
+                        meta.alert_text.clone()
+                    } else {
+                        String::new()
+                    };
+                    (meta.level, do_ab, al)
+                };
+                wild_lv = wlv;
+                alert_str = alert_now;
+
+                // Apply scaled Max HP to wild monsters if not yet scaled!
+                if cfg.wild_monster_scaling && wild_lv > 1 {
+                    let base = sp_opt.map_or(24.0, |s| s.base_hp);
+                    let desired_max = (base + f32::from(wild_lv - 1) * 3.2).min(420.0);
+                    let cur_max = liv.max_health(host).unwrap_or(base);
+                    if (cur_max - desired_max).abs() > 2.0 {
+                        let _ = liv.set_attribute_base(host, "minecraft:max_health", f64::from(desired_max));
+                        let _ = liv.set_health(host, desired_max);
+                    }
+                }
+
+                // Make hostile mobs ACTIVELY target & attack nearby captured beasts (never ignore them!)
+                let nearest_beast: Option<(f64, EntityRef)> = snapshot_nearest_beast(host, &active_ids, epos);
+                if let Some((bd2, bent)) = nearest_beast
+                    && bd2 <= 324.0
+                {
+                    let hmob = MobRef::new(e);
+                    let _ = hmob.set_target(host, Some(LivingRef::new(bent)));
+                    let _ = hmob.set_brain_target(host, Some(LivingRef::new(bent)));
+                    let _ = hmob.set_aggressive(host, true);
+                    if bd2 > 6.5 {
+                        if let Some(bp) = bent.position(host) {
+                            let _ = hmob.move_to(host, bp, 1.15);
+                        }
+                    } else if now.is_multiple_of(16) {
+                        // Scaled counter-attack damage against the captured beast!
+                        let wild_dmg = 4.0 + f32::from(wild_lv) * 0.48;
+                        let _ = bent.hurt(host, "minecraft:mob_attack", wild_dmg, Some(e), Some(e));
+                    }
+
+                    // Wild monster special ability against beast & player!
+                    if fire_ability && bd2 <= 144.0 {
+                        let ab_name = unleash_wild_monster_ability(
+                            host, &keys, p_lvl, e, &kind_str, epos, bent, p_ent, wild_lv,
+                        );
+                        if let Some(meta) = state().lock().unwrap().wild_mobs.get_mut(&eid) {
+                            meta.alert_text = format!("⚠ {ab_name}");
+                            meta.alert_until = now + 50;
+                        }
+                        alert_str = format!("⚠ {ab_name}");
+                    }
+                }
+            }
+
+            let cur_hp = liv.health(host).unwrap_or(20.0);
+            let cur_max = liv.max_health(host).unwrap_or(20.0);
+            let catch_pct = if let (Some(sp), Some(bk)) = (sp_opt, held_ball) {
+                (compute_catch_chance(sp, cur_hp, cur_max, bk, is_night, buffs.catch_bonus) * 100.0).round() as u8
+            } else if let Some(sp) = sp_opt
+                && buffs.show_catch_pct
+            {
+                (compute_catch_chance(sp, cur_hp, cur_max, 0, is_night, buffs.catch_bonus) * 100.0).round() as u8
+            } else {
+                0
+            };
+
+            let display_name = sp_opt
+                .map(|s| s.name.to_owned())
+                .unwrap_or_else(|| kind_str.strip_prefix("minecraft:").unwrap_or(&kind_str).to_owned());
+
+            bars.push(NearbyBarInfo {
+                entity_id: eid,
+                pos: head_pos,
+                name: display_name,
+                hp: cur_hp,
+                max_hp: cur_max,
+                level: wild_lv,
+                relation: if hostile {
+                    BarRelation::WildHostile
+                } else {
+                    BarRelation::WildAnimal
+                },
+                element: element_of(&kind_str),
+                shiny: false,
+                catch_pct,
+                alert: alert_str,
+            });
+        }
+
+        let _ = p.send_payload(
+            host,
+            &PayloadId(PAYLOAD_S2C.into()),
+            PayloadBytes(encode_nearby_bars(&bars)),
+        );
+    }
+}
+
+fn snapshot_nearest_beast(
+    host: &dyn ServerHost,
+    active_ids: &HashMap<u32, u128>,
+    pos: [f64; 3],
+) -> Option<(f64, EntityRef)> {
+    let mut best: Option<(f64, EntityRef)> = None;
+    for &bid in active_ids.keys() {
+        if let Some(bent) = host.entity(bid)
+            && LivingRef::new(bent).alive(host).unwrap_or(false)
+            && let Some(bp) = bent.position(host)
+        {
+            let d2 = dist_sq(pos, bp);
+            if best.is_none_or(|(bd, _)| d2 < bd) {
+                best = Some((d2, bent));
+            }
+        }
+    }
+    best
+}
+
+fn unleash_wild_monster_ability(
+    host: &mut dyn ServerHost,
+    keys: &ModKeys,
+    level: LevelRef,
+    mob: EntityRef,
+    kind: &str,
+    mpos: [f64; 3],
+    beast: EntityRef,
+    player_ent: EntityRef,
+    wild_lv: u16,
+) -> &'static str {
+    let dmg = 4.5 + f32::from(wild_lv) * 0.45;
+    let (name, particle, sound, debuff) = match kind {
+        "poke_beasts:shadow_stalker" | "minecraft:enderman" | "minecraft:wither_skeleton" => {
+            ("Paso Sombrío", keys.p_witch, "minecraft:entity.enderman.teleport", keys.e_blindness)
+        }
+        "poke_beasts:magma_drake" | "minecraft:blaze" | "minecraft:ghast" | "minecraft:magma_cube" => {
+            ("Anillo de Magma", keys.p_flame, "minecraft:entity.blaze.shoot", None)
+        }
+        "poke_beasts:frost_golem" | "minecraft:stray" => {
+            ("Tormenta Glacial", keys.p_snow, "minecraft:block.glass.break", keys.e_slowness)
+        }
+        "poke_beasts:storm_griffin" | "minecraft:creeper" => {
+            ("Pulso Eléctrico", keys.p_end_rod, "minecraft:entity.lightning_bolt.impact", keys.e_slowness)
+        }
+        "minecraft:spider" | "minecraft:cave_spider" | "minecraft:witch" | "minecraft:bogged" => {
+            ("Telaraña Tóxica", keys.p_witch, "minecraft:entity.spider.ambient", keys.e_poison)
+        }
+        "minecraft:skeleton" | "minecraft:pillager" => {
+            ("Salva Múltiple", keys.p_crit, "minecraft:entity.arrow.shoot", keys.e_slowness)
+        }
+        _ => ("Embestida Salvaje", keys.p_crit, "minecraft:entity.zombie.attack_iron_door", keys.e_slowness),
+    };
+
+    let _ = level.send_particles(
+        host,
+        &ParticleOptions::simple(particle),
+        None,
+        [mpos[0], mpos[1] + 1.0, mpos[2]],
+        [1.8, 0.8, 1.8],
+        0.12,
+        24,
+    );
+    let _ = level.play_sound(host, sound, SoundSource::Hostile, 0.85, 1.0);
+
+    // Hit the beast (and knock back slightly)
+    let _ = beast.hurt(host, "minecraft:mob_attack", dmg, Some(mob), Some(mob));
+    if let Some(d_key) = debuff {
+        let _ = LivingRef::new(beast).add_effect(host, &ActiveEffect::new(d_key, 70, 0, false, true, true));
+    }
+    if let Some(pp) = player_ent.position(host)
+        && dist_sq(pp, mpos) <= 36.0
+    {
+        let _ = player_ent.hurt(host, "minecraft:mob_attack", dmg * 0.55, Some(mob), Some(mob));
+    }
+    name
+}

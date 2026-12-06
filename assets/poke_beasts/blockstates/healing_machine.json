@@ -1,0 +1,7 @@
+{
+  "variants": {
+    "": {
+      "model": "poke_beasts:block/healing_machine"
+    }
+  }
+}

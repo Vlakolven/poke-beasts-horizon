@@ -1,0 +1,18 @@
+{
+  "template": "minecraft:wolf",
+  "shadow_radius": 0.85,
+  "attributes": {
+    "minecraft:max_health": 46.0,
+    "minecraft:movement_speed": 0.28
+  },
+  "passenger_attachments": [
+    0.0,
+    1.35,
+    0.0
+  ],
+  "sounds": {
+    "ambient": "minecraft:entity.polar_bear.ambient",
+    "hurt": "minecraft:entity.polar_bear.hurt",
+    "death": "minecraft:entity.polar_bear.death"
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "parent": "minecraft:block/cube",
+  "textures": {
+    "particle": "poke_beasts:block/healing_machine_side",
+    "up": "poke_beasts:block/healing_machine_top",
+    "down": "poke_beasts:block/healing_machine_side",
+    "north": "poke_beasts:block/healing_machine_front",
+    "south": "poke_beasts:block/healing_machine_front",
+    "east": "poke_beasts:block/healing_machine_side",
+    "west": "poke_beasts:block/healing_machine_side"
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "B B",
+    "LLL",
+    "LGL"
+  ],
+  "key": {
+    "B": "minecraft:blue_wool",
+    "L": "minecraft:leather",
+    "G": "minecraft:gold_ingot"
+  },
+  "result": {
+    "id": "poke_beasts:trainer_jacket",
+    "count": 1
+  }
+}

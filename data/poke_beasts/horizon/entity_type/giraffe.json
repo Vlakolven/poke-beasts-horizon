@@ -1,0 +1,18 @@
+{
+  "template": "minecraft:wolf",
+  "shadow_radius": 0.75,
+  "attributes": {
+    "minecraft:max_health": 38.0,
+    "minecraft:movement_speed": 0.34
+  },
+  "passenger_attachments": [
+    0.0,
+    2.05,
+    0.0
+  ],
+  "sounds": {
+    "ambient": "minecraft:entity.camel.ambient",
+    "hurt": "minecraft:entity.camel.hurt",
+    "death": "minecraft:entity.camel.death"
+  }
+}

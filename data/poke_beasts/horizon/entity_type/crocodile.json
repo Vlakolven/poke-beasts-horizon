@@ -1,0 +1,18 @@
+{
+  "template": "minecraft:wolf",
+  "shadow_radius": 0.85,
+  "attributes": {
+    "minecraft:max_health": 40.0,
+    "minecraft:movement_speed": 0.28
+  },
+  "passenger_attachments": [
+    0.0,
+    0.82,
+    0.0
+  ],
+  "sounds": {
+    "ambient": "minecraft:entity.sniffer.idle",
+    "hurt": "minecraft:entity.turtle.hurt",
+    "death": "minecraft:entity.turtle.death"
+  }
+}

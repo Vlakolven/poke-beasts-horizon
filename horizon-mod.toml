@@ -1,7 +1,7 @@
 id = "poke_beasts"
 name = "PokeBeasts"
-version = "1.0.0"
-description = "Atrapa animales de Minecraft como Pokémon, sube su nivel y dales órdenes de combate con interfaz visual 3D."
+version = "2.0.0"
+description = "Atrapa animales y monstruos (75+ especies, 14 criaturas 3D nuevas), móntalos y vuela, lucha contra jefes escalados con habilidades, cinemática nocturna, Máquina de Curación, armas, ropa de entrenador e interfaz 3D PokeTech."
 authors = ["Manu & Partner"]
 license = "MIT"
 api = "0.2"

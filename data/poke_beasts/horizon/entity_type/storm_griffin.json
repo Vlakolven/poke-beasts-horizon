@@ -1,0 +1,18 @@
+{
+  "template": "minecraft:zombie",
+  "shadow_radius": 0.9,
+  "attributes": {
+    "minecraft:max_health": 52.0,
+    "minecraft:movement_speed": 0.35
+  },
+  "passenger_attachments": [
+    0.0,
+    1.55,
+    0.0
+  ],
+  "sounds": {
+    "ambient": "minecraft:entity.phantom.ambient",
+    "hurt": "minecraft:entity.phantom.hurt",
+    "death": "minecraft:entity.phantom.death"
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "R R",
+    "L L"
+  ],
+  "key": {
+    "R": "minecraft:red_wool",
+    "L": "minecraft:leather"
+  },
+  "result": {
+    "id": "poke_beasts:trainer_boots",
+    "count": 1
+  }
+}

@@ -1,0 +1,5 @@
+{
+  "template": "minecraft:snowball",
+  "item": "poke_beasts:dark_ball",
+  "damage": 0.0
+}
