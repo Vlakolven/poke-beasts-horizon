@@ -68,6 +68,14 @@ jobs:
             curl -fsSL "https://dl.playhorizon.dev/${TAG}/${f}" -o "${HORIZON_SDK_BASE}/${TAG}/${f}"
           done
 
+      - name: Check & pack PokeSky Lite Vulkan WGSL shader (.hshader)
+        run: |
+          horizon-shader check shaderpacks/pokesky_lite
+          horizon-shader pack shaderpacks/pokesky_lite
+          cp shaderpacks/pokesky_lite-*.hshader /tmp/PokeSky_Lite.hshader
+          rm -rf shaderpacks
+          ls -lh /tmp/PokeSky_Lite.hshader
+
       - name: Generate assets, Smash GUI textures, recipes & 75 custom OGG sounds
         run: |
           python3 scripts/gen_assets.py
@@ -80,14 +88,7 @@ jobs:
         run: |
           cargo horizon-mod build --wasm
           cargo horizon-mod check target/horizon-mod/poke_beasts.hmod
-
-      - name: Check & pack PokeSky Lite Vulkan WGSL shader (.hshader)
-        run: |
-          horizon-shader check shaderpacks/pokesky_lite
-          horizon-shader pack shaderpacks/pokesky_lite
-          mkdir -p target
-          cp shaderpacks/pokesky_lite-*.hshader target/PokeSky_Lite.hshader
-          ls -lh target/PokeSky_Lite.hshader
+          cp /tmp/PokeSky_Lite.hshader target/PokeSky_Lite.hshader
 
       - name: Run Rust unit tests
         run: cargo test
