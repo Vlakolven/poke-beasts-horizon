@@ -1,0 +1,159 @@
+// PokeSky Lite v2.0 — Crisp Cel-Shading ink outlines (zero false ground lines) +
+// visible 3D world-space flowing wind ribbons & drifting sunlit wind motes (occluded by terrain!).
+override ink_outlines: f32 = 0.55;
+override wind_particles: f32 = 0.80;
+
+fn linear_dist(uv: vec2<f32>, d: f32) -> f32 {
+    if d <= 0.00001 {
+        return 120.0;
+    }
+    return min(length(view_position(uv, d)), 120.0);
+}
+
+fn post(input: PostInput) -> vec4<f32> {
+    var col = max(input.color.rgb, vec3<f32>(0.0));
+    let scene_dist = linear_dist(input.uv, input.depth);
+
+    // 1) Stylized Cel-Shading ink outlines (depth foreground silhouettes + block normal creases)
+    if ink_outlines > 0.001 && input.depth > 0.00001 && scene_dist < 48.0 {
+        let px = 1.0 / frame.resolution;
+        let dl = linear_dist(input.uv - vec2<f32>(px.x, 0.0), depth_at(input.uv - vec2<f32>(px.x, 0.0)));
+        let dr = linear_dist(input.uv + vec2<f32>(px.x, 0.0), depth_at(input.uv + vec2<f32>(px.x, 0.0)));
+        let du = linear_dist(input.uv - vec2<f32>(0.0, px.y), depth_at(input.uv - vec2<f32>(0.0, px.y)));
+        let dd = linear_dist(input.uv + vec2<f32>(0.0, px.y), depth_at(input.uv + vec2<f32>(0.0, px.y)));
+
+        // Balanced jump cancels linear slopes on flat receding floors while catching true 1px foreground silhouettes!
+        let jump_x = max(dr - scene_dist, dl - scene_dist) - abs(min(dr - scene_dist, dl - scene_dist));
+        let jump_y = max(dd - scene_dist, du - scene_dist) - abs(min(dd - scene_dist, du - scene_dist));
+        let rel_jump = max(jump_x, jump_y) / max(scene_dist, 1.4);
+        var sil_edge = smoothstep(0.11, 0.28, rel_jump);
+
+        // Normal creases on solid terrain (softened strongly on leaves & tall grass)
+        let texel = vec2<i32>(input.uv * frame.resolution);
+        let s0 = surface_at(texel);
+        var crease_edge = 0.0;
+        if s0.present {
+            let sx = surface_at(texel + vec2<i32>(1, 0));
+            let sy = surface_at(texel + vec2<i32>(0, 1));
+            let foliage_damp = select(1.0, 0.12, s0.data > 0.5);
+            sil_edge *= select(1.0, 0.36, s0.data > 0.5);
+
+            if sx.present && abs(dr - scene_dist) < 0.75 {
+                let dnx = 1.0 - max(dot(s0.normal, sx.normal), 0.0);
+                crease_edge = max(crease_edge, smoothstep(0.30, 0.60, dnx));
+            }
+            if sy.present && abs(dd - scene_dist) < 0.75 {
+                let dny = 1.0 - max(dot(s0.normal, sy.normal), 0.0);
+                crease_edge = max(crease_edge, smoothstep(0.30, 0.60, dny));
+            }
+            crease_edge *= 0.42 * foliage_damp;
+        }
+
+        let dist_fade = (1.0 - smoothstep(18.0, 46.0, scene_dist)) * (1.0 - frame.in_water * 0.85);
+        let edge = clamp(max(sil_edge, crease_edge), 0.0, 1.0) * dist_fade * ink_outlines;
+        // Artistic dark indigo-charcoal ink instead of harsh black
+        let ink_tint = mix(vec3<f32>(0.18, 0.20, 0.28), vec3<f32>(0.10, 0.13, 0.22), nightfall());
+        col = mix(col, col * ink_tint, edge * 0.76);
+    }
+
+    // 2) Visible 3D world-space flowing wind ribbons & drifting sunlit wind motes (outdoors in Overworld!)
+    let outdoor = select(0.0, smoothstep(0.28, 0.72, frame.eye_light_smooth.y), frame.dimension == 0);
+    let wind_vis = wind_particles * outdoor * (1.0 - frame.in_water) * (1.0 - frame.in_lava);
+    if wind_vis > 0.001 {
+        let p_near = view_position(input.uv, 0.5);
+        let p_far = view_position(input.uv, 0.001);
+        let ray_raw = p_far - p_near;
+        let ray_dir = ray_raw / max(length(ray_raw), 0.0001);
+
+        let rain_speed = 1.0 + frame.rain * 0.55;
+        let t = frame.time;
+
+        // Time-of-day wind palette (airy cream-cyan by day, golden-peach at sunset, silver-aqua at night)
+        let low = sun_low();
+        let day_w = daylight();
+        let ribbon_base = mix(
+            vec3<f32>(0.48, 0.68, 0.96),
+            mix(vec3<f32>(0.94, 0.98, 1.04), vec3<f32>(1.08, 0.78, 0.52), low),
+            day_w,
+        );
+        let mote_base = mix(
+            vec3<f32>(0.62, 0.92, 0.82),
+            mix(vec3<f32>(1.05, 0.98, 0.80), vec3<f32>(1.15, 0.76, 0.44), low),
+            day_w,
+        );
+
+        var wind_accum = vec3<f32>(0.0);
+
+        // A) 3 depth shells of graceful 3D curved Zelda/Ghibli wind ribbons
+        for (var i = 0; i < 3; i++) {
+            let fi = f32(i);
+            let d_shell = 7.5 + fi * 7.8;
+            if d_shell < scene_dist + 3.0 {
+                let speed = (4.6 + fi * 0.85) * rain_speed;
+                let flow_off = vec3<f32>(WIND_DIR.x, 0.0, WIND_DIR.y) * (t * speed);
+                let cam_f = frame.camera_position - flow_off;
+                let sample_p = cam_f + ray_dir * d_shell;
+                let cell = floor(sample_p / 7.0);
+                let h = hash33(cell + vec3<f32>(fi * 17.0, 0.0, fi * 11.0));
+
+                // ~48% of voxels hold a wind streak (denser during rain gusts)
+                let thresh = mix(0.52, 0.34, frame.rain);
+                if h.x > thresh {
+                    let rc = (cell + vec3<f32>(0.5, 0.28 + h.y * 0.44, 0.5)) * 7.0;
+                    let proj = dot(rc - cam_f, ray_dir);
+                    if proj > 2.2 && proj < scene_dist - 0.35 {
+                        let q = cam_f + ray_dir * proj - rc;
+                        let along = dot(q.xz, WIND_DIR);
+                        let across = dot(q.xz, WIND_SIDE);
+                        let wave_y = 0.28 * sin(along * 1.45 + h.z * 6.28318 + t * 2.4);
+                        let r_perp = length(vec2<f32>(across, q.y - wave_y));
+
+                        let u_norm = clamp(along / 1.95, -1.0, 1.0);
+                        let len_fade = max(1.0 - u_norm * u_norm, 0.0);
+                        let thick = (0.046 + proj * 0.0024) * (0.28 + 0.72 * len_fade);
+                        let streak = smoothstep(thick, thick * 0.16, r_perp) * len_fade * len_fade;
+
+                        // Gentle breathing gust fade so streaks glide in and dissolve naturally
+                        let life = 0.45 + 0.55 * sin(t * 1.15 + h.z * 23.0 + fi * 2.1);
+                        let depth_fade = (1.0 - fi * 0.22) * smoothstep(2.2, 4.5, proj);
+                        wind_accum += ribbon_base * streak * life * depth_fade * 0.46;
+                    }
+                }
+            }
+        }
+
+        // B) 3 tighter depth shells of drifting sunlit wind motes / airborne pollen specks
+        for (var j = 0; j < 3; j++) {
+            let fj = f32(j);
+            let m_shell = 4.2 + fj * 5.2;
+            if m_shell < scene_dist + 1.8 {
+                let m_speed = (2.6 + fj * 0.55) * rain_speed;
+                let m_flow = vec3<f32>(WIND_DIR.x, -0.08, WIND_DIR.y) * (t * m_speed);
+                let cam_m = frame.camera_position - m_flow;
+                let mp = cam_m + ray_dir * m_shell;
+                let mcell = floor(mp / 3.2);
+                let hm = hash33(mcell + vec3<f32>(31.0 + fj * 13.0, 7.0, 19.0));
+
+                if hm.x > 0.38 {
+                    let bob = 0.20 * sin(t * 2.0 + hm.y * 19.0 + mcell.x);
+                    let mc = (mcell + vec3<f32>(0.24 + hm.x * 0.52, 0.24 + hm.y * 0.52, 0.24 + hm.z * 0.52)) * 3.2
+                        + vec3<f32>(0.0, bob, 0.0);
+                    let mproj = dot(mc - cam_m, ray_dir);
+                    if mproj > 1.4 && mproj < scene_dist - 0.22 {
+                        let perp = length((cam_m + ray_dir * mproj) - mc);
+                        let m_rad = 0.026 + mproj * 0.0015;
+                        let dot_mask = smoothstep(m_rad, m_rad * 0.18, perp);
+                        let glint = 0.55 + 0.45 * sin(t * 3.1 + hm.z * 37.0);
+                        let m_fade = (1.0 - fj * 0.20) * smoothstep(1.4, 3.0, mproj);
+                        wind_accum += mote_base * dot_mask * glint * m_fade * 0.62;
+                    }
+                }
+            }
+        }
+
+        // Soft additive-screen blend so wind looks silky and translucent against both bright sky & dark forests
+        col += wind_accum * wind_vis * (0.62 + 0.38 * (1.0 - clamp(luminance(col), 0.0, 1.0)));
+    }
+
+    return vec4<f32>(max(col, vec3<f32>(0.0)), 1.0);
+}

@@ -1,20 +1,36 @@
 schema = 1
 id = "pokesky_lite"
 name = "PokeSky Lite"
-version = "1.0.0"
+version = "2.0.0"
 api = "0.2"
-description = "Cielo hermoso con atardeceres dorados, aurora nocturna, luces calidas y agua cristalina sin perder FPS (calibrado para Intel UHD)."
+description = "Sol y luna circulares con fases, nubes volumetricas realistas, vegetacion al viento, particulas de viento 3D y cel-shading estilo anime (calibrado para Intel UHD)."
 authors = ["PokeBeasts"]
 license = "MIT"
 shared = ["common.wgsl"]
 
 [sky]
 file = "sky.wgsl"
-name = "Cielo y Aurora"
+name = "Cielo, Sol, Luna y Nubes"
+clouds = false
+sun = false
+moon = false
+stars = false
+
+[vertex]
+file = "vertex.wgsl"
+name = "Vegetacion al viento"
 
 [material]
 file = "material.wgsl"
-name = "Luces calidas y Agua"
+name = "Cel-Shading, Luces y Agua"
+
+[entity]
+file = "entity.wgsl"
+name = "Cel-Shading Entidades"
+
+[[post]]
+file = "post/cel_wind.wgsl"
+name = "Contornos Cel y Viento"
 
 [[post]]
 file = "post/glow.wgsl"
@@ -24,12 +40,103 @@ name = "Resplandor ligero"
 file = "post/grade.wgsl"
 name = "Color y Contraste"
 
+# Top halves of 2-block-tall plants (matched before ground plants so seams connect cleanly)
+[[materials]]
+id = 3
+sprites = [
+    "block/tall_grass_top",
+    "block/large_fern_top",
+    "block/sunflower_top",
+    "block/sunflower_front",
+    "block/sunflower_back",
+    "block/lilac_top",
+    "block/rose_bush_top",
+    "block/peony_top",
+    "block/tall_seagrass_top",
+    "block/pitcher_crop_top*",
+]
+
+# Ground foliage: grass, flowers, crops, saplings, bushes, underwater plants
+[[materials]]
+id = 1
+sprites = [
+    "block/short_grass",
+    "block/tall_grass_bottom",
+    "block/short_dry_grass",
+    "block/tall_dry_grass",
+    "block/fern",
+    "block/large_fern_bottom",
+    "block/dandelion",
+    "block/poppy",
+    "block/blue_orchid",
+    "block/allium",
+    "block/azure_bluet",
+    "block/*_tulip",
+    "block/oxeye_daisy",
+    "block/cornflower",
+    "block/lily_of_the_valley",
+    "block/wither_rose",
+    "block/torchflower*",
+    "block/closed_eyeblossom",
+    "block/open_eyeblossom",
+    "block/sunflower_bottom",
+    "block/lilac_bottom",
+    "block/rose_bush_bottom",
+    "block/peony_bottom",
+    "block/pink_petals",
+    "block/wildflowers",
+    "block/bush",
+    "block/firefly_bush",
+    "block/wheat*",
+    "block/carrots*",
+    "block/potatoes*",
+    "block/beetroots*",
+    "block/sweet_berry_bush*",
+    "block/pitcher_crop_bottom*",
+    "block/*_sapling",
+    "block/sugar_cane",
+    "block/seagrass",
+    "block/tall_seagrass_bottom",
+    "block/kelp*",
+    "block/dead_bush",
+    "block/bamboo_singleleaf",
+    "block/bamboo_small_leaves",
+    "block/bamboo_large_leaves",
+]
+
+# Tree canopies, hanging vines & floating foliage
+[[materials]]
+id = 2
+sprites = [
+    "block/*_leaves",
+    "block/vine",
+    "block/cave_vines*",
+    "block/weeping_vines*",
+    "block/twisting_vines*",
+    "block/hanging_roots",
+    "block/glow_lichen",
+    "block/big_dripleaf*",
+    "block/small_dripleaf*",
+    "block/lily_pad",
+    "block/pale_hanging_moss*",
+]
+
+[[options]]
+id = "clouds"
+name = "Nubes realistas"
+description = "Nubes procedurales suaves con luz solar, sombras y colores al atardecer."
+type = "float"
+default = 0.80
+min = 0.0
+max = 1.0
+step = 0.05
+
 [[options]]
 id = "sun_glow"
-name = "Brillo atardecer"
-description = "Calidez dorada y rosada alrededor del sol al amanecer y atardecer."
+name = "Brillo solar y atardecer"
+description = "Calidez dorada y rosada alrededor del sol circular al amanecer y atardecer."
 type = "float"
-default = 0.75
+default = 0.80
 min = 0.0
 max = 1.0
 step = 0.05
@@ -42,6 +149,46 @@ type = "float"
 default = 0.65
 min = 0.0
 max = 1.0
+step = 0.05
+
+[[options]]
+id = "wave_strength"
+name = "Movimiento vegetacion"
+description = "Brisa suave en pasto, flores, cultivos y hojas de los arboles."
+type = "float"
+default = 0.75
+min = 0.0
+max = 1.5
+step = 0.05
+
+[[options]]
+id = "cel_shading"
+name = "Cel-Shading (Anime)"
+description = "Sombreado estilizado por bandas en terreno, animales, monstruos y jugadores."
+type = "float"
+default = 0.65
+min = 0.0
+max = 1.0
+step = 0.05
+
+[[options]]
+id = "ink_outlines"
+name = "Contornos Cel (Tinta)"
+description = "Lineas sutiles de tinta alrededor de siluetas y bordes de bloques cercanos."
+type = "float"
+default = 0.55
+min = 0.0
+max = 1.0
+step = 0.05
+
+[[options]]
+id = "wind_particles"
+name = "Particulas de viento"
+description = "Rafagas y motas de viento visibles flotando en el aire al exterior."
+type = "float"
+default = 0.80
+min = 0.0
+max = 1.5
 step = 0.05
 
 [[options]]
@@ -59,7 +206,7 @@ id = "water_shimmer"
 name = "Reflejo de agua"
 description = "Brillo suave del sol y la luna sobre la superficie del agua."
 type = "float"
-default = 0.60
+default = 0.65
 min = 0.0
 max = 1.0
 step = 0.05
@@ -67,9 +214,9 @@ step = 0.05
 [[options]]
 id = "glow"
 name = "Resplandor (Bloom)"
-description = "Halo suave alrededor de luces, antorchas, lava y el sol (8 taps rapidos)."
+description = "Halo suave alrededor del sol, antorchas, lava y luces (8 taps rapidos)."
 type = "float"
-default = 0.35
+default = 0.32
 min = 0.0
 max = 1.0
 step = 0.05
@@ -88,7 +235,7 @@ step = 0.05
 id = "saturation"
 name = "Saturacion"
 type = "float"
-default = 1.12
+default = 1.14
 min = 0.5
 max = 1.6
 step = 0.05
@@ -100,4 +247,4 @@ type = "bool"
 default = true
 
 [budget]
-gpu_ms = 0.8
+gpu_ms = 1.6
