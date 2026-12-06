@@ -1,4 +1,4 @@
-// PokeSky Lite v2.1 — Shared helpers (pure ALU, zero textures, Intel UHD friendly).
+// PokeSky Lite v2.2 — Shared helpers (pure ALU, zero textures, Intel UHD friendly).
 
 // Cohesive horizontal breeze direction shared across clouds, swaying foliage and 3D wind ribbons.
 const WIND_DIR = vec2<f32>(0.852803, 0.522233);
@@ -21,6 +21,14 @@ fn nightfall() -> f32 {
 // 1 when the sun sits near the horizon (sunrise / sunset).
 fn sun_low() -> f32 {
     return 1.0 - smoothstep(0.0, 0.38, abs(frame.sun_direction.y));
+}
+
+// Reconstruct camera-relative world position from screen UV (0..1) and reversed depth (available in all stages!).
+fn screen_to_world(uv: vec2<f32>, depth: f32) -> vec3<f32> {
+    let clip = vec4<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, depth, 1.0);
+    let view = frame.projection_inverse * clip;
+    let inv_w = 1.0 / select(view.w, 1.0, abs(view.w) < 1e-6);
+    return (frame.view_inverse * vec4<f32>(view.xyz * inv_w, 0.0)).xyz;
 }
 
 // Sine-free hashes: zero precision banding across Intel / AMD / NVIDIA drivers.
@@ -67,12 +75,77 @@ fn fbm3(p_in: vec2<f32>) -> f32 {
     return v;
 }
 
-// Crisp 3-band Breath of the Wild cel-shading ramp (narrow painted transitions!).
+// Crisp 3-band Breath of the Wild cel-shading lighting ramp.
 fn cel_ramp(x: f32) -> f32 {
     let s1 = smoothstep(0.28, 0.34, x);
     let s2 = smoothstep(0.64, 0.70, x);
     let banded = 0.24 + 0.44 * s1 + 0.46 * s2;
-    // Keep very dark caves readable without flattening pitch black, and preserve HDR > 1.0
     let base = mix(x, banded, smoothstep(0.05, 0.16, x));
     return base + max(x - 1.14, 0.0);
+}
+
+// Smooth anti-aliased cartoon tonal posterization (snaps texture brightness into clean painted Zelda tiers!).
+fn cartoon_steps(v: f32, levels: f32) -> f32 {
+    let scaled = max(v, 0.0) * levels;
+    let lo = floor(scaled);
+    let frac = fract(scaled);
+    // Sharp yet flicker-free transition between painted bands
+    let stepped = lo + smoothstep(0.36, 0.64, frac);
+    return stepped / levels;
+}
+
+// Cartoonize linear RGB albedo while preserving pure vivid hues (no muddy RGB-channel banding!).
+fn cartoonize_albedo(rgb: vec3<f32>, strength: f32) -> vec3<f32> {
+    let lin = max(rgb, vec3<f32>(0.0));
+    let l_lin = max(luminance(lin), 0.0005);
+    let l_gam = pow(l_lin, 1.0 / 2.2);
+    let q_gam = cartoon_steps(l_gam, 4.5);
+    let q_lin = pow(max(q_gam, 0.001), 2.2);
+    var out_c = lin * clamp(q_lin / l_lin, 0.55, 1.45);
+    // Lift hue vibrancy slightly for clean Wind Waker / BotW painted look
+    let o_lum = luminance(out_c);
+    out_c = max(mix(vec3<f32>(o_lum), out_c, 1.18), vec3<f32>(0.0));
+    return mix(lin, out_c, strength);
+}
+
+// Fast pure-ALU sky + cloud + sun/moon reflection for realistic water & wet ground (0 extra render passes!).
+fn eval_sky_reflection(dir_in: vec3<f32>) -> vec3<f32> {
+    let d = normalize(vec3<f32>(dir_in.x, max(dir_in.y, 0.02), dir_in.z));
+    if frame.dimension != 0 {
+        return frame.fog_color * 0.85;
+    }
+    let clear = 1.0 - frame.rain * 0.82;
+    let day_w = daylight() * clear;
+    let night_w = nightfall() * clear;
+    let low = sun_low();
+    let sun_dir = frame.sun_direction / max(length(frame.sun_direction), 0.0001);
+    let moon_dir = frame.moon_direction / max(length(frame.moon_direction), 0.0001);
+
+    let zenith_day = vec3<f32>(0.11, 0.36, 0.82);
+    let horiz_day = vec3<f32>(0.54, 0.78, 0.98);
+    let horiz_set = vec3<f32>(1.18, 0.44, 0.18);
+    let zenith_nht = vec3<f32>(0.008, 0.016, 0.048);
+    let horiz_nht = vec3<f32>(0.026, 0.046, 0.095);
+
+    let sky_z = mix(zenith_nht, zenith_day, day_w);
+    let sky_h = mix(horiz_nht, mix(horiz_day, horiz_set, low * 0.85), day_w);
+    var col = mix(sky_h, sky_z, smoothstep(0.0, 0.65, d.y));
+    col = mix(col, vec3<f32>(0.16, 0.20, 0.26), frame.rain * 0.72);
+
+    // Lightweight reflected cloud wisps (1 noise lookup!)
+    let c_uv = d.xz / (d.y + 0.18) * 0.32 - WIND_DIR * (frame.time * 0.028);
+    let cn = smoothstep(0.42, 0.78, noise2(c_uv) * 0.72 + noise2(c_uv * 2.3) * 0.28);
+    let c_col = mix(vec3<f32>(0.14, 0.20, 0.32), mix(vec3<f32>(1.05, 1.04, 1.00), vec3<f32>(1.25, 0.60, 0.32), low), day_w);
+    col = mix(col, c_col, cn * smoothstep(0.02, 0.22, d.y) * 0.62);
+
+    // Sun & Moon crisp water/puddle reflection path
+    let toward_sun = max(dot(d, sun_dir), 0.0);
+    let toward_moon = max(dot(d, moon_dir), 0.0);
+    let sun_spec = pow(toward_sun, 160.0) * 2.6 + pow(toward_sun, 22.0) * 0.42;
+    let moon_spec = pow(toward_moon, 120.0) * 0.95 + pow(toward_moon, 16.0) * 0.14;
+    let sun_tint = mix(vec3<f32>(1.10, 0.98, 0.76), vec3<f32>(1.45, 0.62, 0.22), low);
+    col += sun_tint * sun_spec * smoothstep(-0.08, 0.08, sun_dir.y) * clear;
+    col += vec3<f32>(0.68, 0.80, 1.05) * moon_spec * night_w;
+
+    return max(col, vec3<f32>(0.0));
 }

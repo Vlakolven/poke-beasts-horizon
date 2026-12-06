@@ -1,7 +1,10 @@
-// PokeSky Lite v2.1 — Crisp BotW Cel-Shading ink outlines, Hyrule pastel aerial mist &
-// visible 3D world-space flowing wind ribbons & drifting sunlit wind motes (occluded by terrain!).
-override ink_outlines: f32 = 0.65;
-override botw_mist: f32 = 0.65;
+// PokeSky Lite v2.2 — Edge-preserving bilateral cartoon smoother (Zelda painterly look),
+// Toggleable grouped-shape & character ink outlines (never per-block grid!), Hyrule aerial mist,
+// and visible 3D world-space flowing wind ribbons & drifting sunlit wind motes!
+override cel_shading: f32 = 0.88;
+override enable_outlines: bool = true;
+override ink_outlines: f32 = 0.80;
+override botw_mist: f32 = 0.55;
 override wind_particles: f32 = 0.95;
 
 fn linear_dist(uv: vec2<f32>, d: f32) -> f32 {
@@ -14,54 +17,118 @@ fn linear_dist(uv: vec2<f32>, d: f32) -> f32 {
 fn post(input: PostInput) -> vec4<f32> {
     var col = max(input.color.rgb, vec3<f32>(0.0));
     let scene_dist = linear_dist(input.uv, input.depth);
+    let px = 1.0 / frame.resolution;
     let day_w = daylight();
     let low = sun_low();
     let outdoor = select(0.0, smoothstep(0.28, 0.72, frame.eye_light_smooth.y), frame.dimension == 0);
 
-    // 1) Crisp Cel-Shading ink outlines (foreground silhouettes + block normal creases, zero ground artifacts)
-    if ink_outlines > 0.001 && input.depth > 0.00001 && scene_dist < 54.0 {
-        let px = 1.0 / frame.resolution;
-        let dl = linear_dist(input.uv - vec2<f32>(px.x, 0.0), depth_at(input.uv - vec2<f32>(px.x, 0.0)));
-        let dr = linear_dist(input.uv + vec2<f32>(px.x, 0.0), depth_at(input.uv + vec2<f32>(px.x, 0.0)));
-        let du = linear_dist(input.uv - vec2<f32>(0.0, px.y), depth_at(input.uv - vec2<f32>(0.0, px.y)));
-        let dd = linear_dist(input.uv + vec2<f32>(0.0, px.y), depth_at(input.uv + vec2<f32>(0.0, px.y)));
+    // Sample 4 cardinal depth neighbors once — shared by cartoon bilateral smoothing & outer silhouettes!
+    let uv_l = input.uv - vec2<f32>(px.x, 0.0);
+    let uv_r = input.uv + vec2<f32>(px.x, 0.0);
+    let uv_u = input.uv - vec2<f32>(0.0, px.y);
+    let uv_d = input.uv + vec2<f32>(0.0, px.y);
 
-        // Balanced jump cancels linear slopes on flat receding floors while catching crisp 1px silhouettes!
+    var dl = scene_dist;
+    var dr = scene_dist;
+    var du = scene_dist;
+    var dd = scene_dist;
+    var dr_raw = input.depth;
+    var dd_raw = input.depth;
+    let need_neighbors = input.depth > 0.00001 && (cel_shading > 0.001 || (enable_outlines && ink_outlines > 0.001));
+    if need_neighbors {
+        let dl_raw = depth_at(uv_l);
+        dr_raw = depth_at(uv_r);
+        let du_raw = depth_at(uv_u);
+        dd_raw = depth_at(uv_d);
+        dl = linear_dist(uv_l, dl_raw);
+        dr = linear_dist(uv_r, dr_raw);
+        du = linear_dist(uv_u, du_raw);
+        dd = linear_dist(uv_d, dd_raw);
+    }
+
+    // 1) Fast 4-tap edge-preserving bilateral cartoon smoother (removes residual pixel grain on blocks & mob skins!)
+    if cel_shading > 0.001 && input.depth > 0.00001 && scene_dist < 42.0 {
+        let cl = max(textureSampleLevel(previous, nearest_sampler, uv_l, 0.0).rgb, vec3<f32>(0.0));
+        let cr = max(textureSampleLevel(previous, nearest_sampler, uv_r, 0.0).rgb, vec3<f32>(0.0));
+        let cu = max(textureSampleLevel(previous, nearest_sampler, uv_u, 0.0).rgb, vec3<f32>(0.0));
+        let cd = max(textureSampleLevel(previous, nearest_sampler, uv_d, 0.0).rgb, vec3<f32>(0.0));
+
+        // Only smooth pixels on the same surface depth with similar tone (never blurs silhouettes or crisp details!)
+        let d_tol = 0.14 + scene_dist * 0.015;
+        let wl = smoothstep(0.22, 0.03, length(cl - col)) * select(0.0, 1.0, abs(dl - scene_dist) < d_tol);
+        let wr = smoothstep(0.22, 0.03, length(cr - col)) * select(0.0, 1.0, abs(dr - scene_dist) < d_tol);
+        let wu = smoothstep(0.22, 0.03, length(cu - col)) * select(0.0, 1.0, abs(du - scene_dist) < d_tol);
+        let wd = smoothstep(0.22, 0.03, length(cd - col)) * select(0.0, 1.0, abs(dd - scene_dist) < d_tol);
+
+        let w_sum = 1.0 + wl + wr + wu + wd;
+        let smooth_c = (col + cl * wl + cr * wr + cu * wu + cd * wd) / w_sum;
+        let smooth_fade = (1.0 - smoothstep(18.0, 40.0, scene_dist)) * cel_shading * 0.78;
+        col = mix(col, smooth_c, smooth_fade);
+    }
+
+    // 2) Toggleable Outer Silhouettes: outlines characters, creatures, objects & grouped block structures
+    //    as ONE unified silhouette — NEVER individual coplanar blocks in a wall or floor!
+    if enable_outlines && ink_outlines > 0.001 && input.depth > 0.00001 && scene_dist < 70.0 {
+        // Balanced depth jump cancels flat ground slopes & adjacent coplanar blocks while catching every outer silhouette!
         let jump_x = max(dr - scene_dist, dl - scene_dist) - abs(min(dr - scene_dist, dl - scene_dist));
         let jump_y = max(dd - scene_dist, du - scene_dist) - abs(min(dd - scene_dist, du - scene_dist));
-        let rel_jump = max(jump_x, jump_y) / max(scene_dist, 1.2);
-        var sil_edge = smoothstep(0.08, 0.22, rel_jump);
+        let rel_jump = max(jump_x, jump_y) / max(scene_dist, 1.0);
 
-        // Normal creases on solid terrain (softened strongly on leaves & grass)
         let texel = vec2<i32>(input.uv * frame.resolution);
         let s0 = surface_at(texel);
-        var crease_edge = 0.0;
+
+        // Characters, PokeBeasts, animals & objects (`!s0.present`) get extra-crisp silhouette detection
+        // even when standing right in front of terrain!
+        var sil_edge = select(
+            smoothstep(0.038, 0.115, rel_jump),
+            smoothstep(0.062, 0.165, rel_jump),
+            s0.present,
+        );
+
+        // For grouped blocks: ONLY outline convex exterior corners where the combined structure turns away
+        // (adjacent blocks on the same face have dot(n0, n1) == 1.0 -> ZERO grid lines!).
+        var corner_edge = 0.0;
         if s0.present {
             let sx = surface_at(texel + vec2<i32>(1, 0));
             let sy = surface_at(texel + vec2<i32>(0, 1));
-            let foliage_damp = select(1.0, 0.14, s0.data > 0.5);
-            sil_edge *= select(1.0, 0.42, s0.data > 0.5);
+            let is_foliage = s0.data > 0.5;
+            // Tree crowns & grass clusters outline cleanly around their outer shape, softened inside foliage
+            sil_edge *= select(1.0, 0.52, is_foliage);
 
-            if sx.present && abs(dr - scene_dist) < 0.8 {
-                let dnx = 1.0 - max(dot(s0.normal, sx.normal), 0.0);
-                crease_edge = max(crease_edge, smoothstep(0.28, 0.55, dnx));
+            if !is_foliage {
+                let w0 = view_position(input.uv, input.depth);
+                if sx.present && abs(dr - scene_dist) < 0.85 {
+                    let dnx = 1.0 - max(dot(s0.normal, sx.normal), 0.0);
+                    if dnx > 0.35 {
+                        let wx = view_position(uv_r, dr_raw);
+                        // Convex outer edge of the combined block group only (ignores concave interior room corners)
+                        if dot(s0.normal, wx - w0) < -0.0015 {
+                            corner_edge = max(corner_edge, smoothstep(0.35, 0.62, dnx));
+                        }
+                    }
+                }
+                if sy.present && abs(dd - scene_dist) < 0.85 {
+                    let dny = 1.0 - max(dot(s0.normal, sy.normal), 0.0);
+                    if dny > 0.35 {
+                        let wy = view_position(uv_d, dd_raw);
+                        if dot(s0.normal, wy - w0) < -0.0015 {
+                            corner_edge = max(corner_edge, smoothstep(0.35, 0.62, dny));
+                        }
+                    }
+                }
             }
-            if sy.present && abs(dd - scene_dist) < 0.8 {
-                let dny = 1.0 - max(dot(s0.normal, sy.normal), 0.0);
-                crease_edge = max(crease_edge, smoothstep(0.28, 0.55, dny));
-            }
-            crease_edge *= 0.48 * foliage_damp;
+            corner_edge *= 0.62;
         }
 
-        let dist_fade = (1.0 - smoothstep(22.0, 52.0, scene_dist)) * (1.0 - frame.in_water * 0.85);
-        let edge = clamp(max(sil_edge, crease_edge), 0.0, 1.0) * dist_fade * ink_outlines;
-        let ink_tint = mix(vec3<f32>(0.15, 0.19, 0.30), vec3<f32>(0.08, 0.12, 0.22), nightfall());
-        col = mix(col, col * ink_tint, edge * 0.82);
+        let dist_fade = (1.0 - smoothstep(28.0, 68.0, scene_dist)) * (1.0 - frame.in_water * 0.85);
+        let edge = clamp(max(sil_edge, corner_edge) * ink_outlines, 0.0, 1.0) * dist_fade;
+        let ink_tint = mix(vec3<f32>(0.11, 0.14, 0.24), vec3<f32>(0.05, 0.08, 0.16), nightfall());
+        col = mix(col, col * ink_tint, edge * 0.88);
     }
 
-    // 2) Sweeping Breath of the Wild pastel aerial perspective mist on distant hills & mountains
+    // 3) Sweeping Breath of the Wild pastel aerial perspective mist on distant hills & mountains
     if botw_mist > 0.001 && outdoor > 0.01 && input.depth > 0.00001 && frame.in_water < 0.2 && frame.in_lava < 0.2 {
-        let mist_fac = smoothstep(28.0, 128.0, scene_dist) * botw_mist * outdoor * 0.40;
+        let mist_fac = smoothstep(32.0, 132.0, scene_dist) * botw_mist * outdoor * 0.36;
         let day_mist = vec3<f32>(0.44, 0.72, 0.96);
         let set_mist = vec3<f32>(0.96, 0.52, 0.34);
         let nht_mist = vec3<f32>(0.04, 0.08, 0.18);
@@ -70,7 +137,7 @@ fn post(input: PostInput) -> vec4<f32> {
         col = mix(col, mist_col, mist_fac);
     }
 
-    // 3) Visible 3D world-space flowing wind ribbons & drifting sunlit wind motes (outdoors in Overworld!)
+    // 4) Visible 3D world-space flowing wind ribbons & drifting sunlit wind motes (outdoors in Overworld!)
     let wind_vis = wind_particles * outdoor * (1.0 - frame.in_water) * (1.0 - frame.in_lava);
     if wind_vis > 0.001 {
         let p_near = view_position(input.uv, 0.5);
@@ -94,7 +161,6 @@ fn post(input: PostInput) -> vec4<f32> {
 
         var wind_accum = vec3<f32>(0.0);
 
-        // A) 3 depth shells of graceful 3D curved Zelda/Ghibli wind ribbons
         for (var i = 0; i < 3; i++) {
             let fi = f32(i);
             let d_shell = 7.5 + fi * 7.8;
@@ -130,7 +196,6 @@ fn post(input: PostInput) -> vec4<f32> {
             }
         }
 
-        // B) 3 tighter depth shells of drifting sunlit wind motes / airborne pollen specks
         for (var j = 0; j < 3; j++) {
             let fj = f32(j);
             let m_shell = 4.2 + fj * 5.2;

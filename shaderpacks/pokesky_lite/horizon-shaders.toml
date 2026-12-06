@@ -1,9 +1,9 @@
 schema = 1
 id = "pokesky_lite"
 name = "PokeSky Lite"
-version = "2.1.0"
+version = "2.2.0"
 api = "0.2"
-description = "Cel-shading estilo Zelda Breath of the Wild, sol y luna circulares con fases, nubes realistas, vegetacion al viento, rafagas de viento 3D y niebla Hyrule (calibrado para Intel UHD)."
+description = "Texturas cartoonizadas estilo Zelda Breath of the Wild, agua realista con refraccion y espuma, suelo que refleja luz/lluvia, contornos por conjunto activables, sol/luna circulares, nubes y viento 3D (Intel UHD)."
 authors = ["PokeBeasts"]
 license = "MIT"
 shared = ["common.wgsl"]
@@ -22,15 +22,15 @@ name = "Vegetacion al viento"
 
 [material]
 file = "material.wgsl"
-name = "Cel-Shading BotW, Luces y Agua"
+name = "Zelda Cartoon, Agua y Reflejos"
 
 [entity]
 file = "entity.wgsl"
-name = "Cel-Shading Entidades BotW"
+name = "Cel-Shading Entidades Zelda"
 
 [[post]]
 file = "post/cel_wind.wgsl"
-name = "Contornos Cel, Niebla y Viento"
+name = "Cartoon, Contornos, Niebla y Viento"
 
 [[post]]
 file = "post/glow.wgsl"
@@ -123,20 +123,47 @@ sprites = [
 
 [[options]]
 id = "cel_shading"
-name = "Cel-Shading (Breath of the Wild)"
-description = "Bandas marcadas de luz calida, sombras azuladas pintadas y brillo de borde (rim-light) en terreno y criaturas."
+name = "Cartoon / Cel-Shading Zelda"
+description = "Cartooniza texturas de bloques y personajes (trazo pintado suave, tonos planos y sombras azuladas estilo Breath of the Wild)."
 type = "float"
-default = 0.85
+default = 0.88
 min = 0.0
 max = 1.0
 step = 0.05
 
 [[options]]
+id = "enable_outlines"
+name = "Lineas de borde (Activar)"
+description = "Activa o desactiva las lineas de contorno alrededor de personajes, criaturas, objetos y conjuntos de bloques (sin cuadricula bloque a bloque)."
+type = "bool"
+default = true
+
+[[options]]
 id = "ink_outlines"
-name = "Contornos Cel (Tinta)"
-description = "Lineas nitidas de tinta en siluetas de criaturas, arboles y bordes de bloques."
+name = "Intensidad de lineas de borde"
+description = "Fuerza de la tinta en siluetas de personajes, criaturas y bordes exteriores de construcciones."
 type = "float"
-default = 0.65
+default = 0.80
+min = 0.10
+max = 1.50
+step = 0.05
+
+[[options]]
+id = "water_realism"
+name = "Agua realista"
+description = "Refraccion real del fondo, profundidad cristalina, espuma en orillas, causticas y reflejo del cielo y sol sin perder FPS."
+type = "float"
+default = 0.90
+min = 0.0
+max = 1.0
+step = 0.05
+
+[[options]]
+id = "ground_reflect"
+name = "Reflejo de luz en el suelo"
+description = "Brillo especular suave del sol, luna y antorchas en pisos y terreno, mas charcos reflectantes cuando llueve."
+type = "float"
+default = 0.70
 min = 0.0
 max = 1.0
 step = 0.05
@@ -146,7 +173,7 @@ id = "botw_mist"
 name = "Niebla Hyrule (Distancia)"
 description = "Perspectiva aerea azul pastel en colinas y montanas lejanas estilo Breath of the Wild."
 type = "float"
-default = 0.65
+default = 0.55
 min = 0.0
 max = 1.0
 step = 0.05
@@ -212,16 +239,6 @@ max = 1.0
 step = 0.05
 
 [[options]]
-id = "water_shimmer"
-name = "Reflejo de agua"
-description = "Agua turquesa estilizada con destellos cel-shaded del sol y la luna."
-type = "float"
-default = 0.70
-min = 0.0
-max = 1.0
-step = 0.05
-
-[[options]]
 id = "glow"
 name = "Resplandor (Bloom)"
 description = "Halo suave alrededor del sol, antorchas, lava y luces (8 taps rapidos)."
@@ -236,7 +253,7 @@ id = "warmth"
 name = "Calidez solar"
 description = "Bano dorado al atardecer y frescura plateada de noche."
 type = "float"
-default = 0.38
+default = 0.35
 min = 0.0
 max = 1.0
 step = 0.05
@@ -245,7 +262,7 @@ step = 0.05
 id = "saturation"
 name = "Saturacion"
 type = "float"
-default = 1.18
+default = 1.20
 min = 0.5
 max = 1.6
 step = 0.05
@@ -257,4 +274,4 @@ type = "bool"
 default = true
 
 [budget]
-gpu_ms = 1.6
+gpu_ms = 1.9
