@@ -83,10 +83,10 @@ jobs:
 
       - name: Check & pack PokeSky Lite Vulkan WGSL shader (.hshader)
         run: |
-          horizon-shader check shaders/pokesky_lite
-          horizon-shader pack shaders/pokesky_lite
+          horizon-shader check shaderpacks/pokesky_lite
+          horizon-shader pack shaderpacks/pokesky_lite
           mkdir -p target
-          cp shaders/pokesky_lite-*.hshader target/PokeSky_Lite.hshader
+          cp shaderpacks/pokesky_lite-*.hshader target/PokeSky_Lite.hshader
           ls -lh target/PokeSky_Lite.hshader
 
       - name: Run Rust unit tests
