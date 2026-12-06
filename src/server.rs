@@ -12,7 +12,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
 
 use mod_api::{
-    ActiveEffect, BlockKey, Compound, ConfigPath, EffectKey, EntityRef, EquipmentSlot, Hand,
+    ActiveEffect, BlockKey, Compound, ConfigPath, EffectKey, EntityRef, EquipmentSlot, Hand, Host,
     ItemKey, ItemStack, LevelRef, LivingRef, MobRef, ParticleKey, ParticleOptions, PayloadBytes,
     PayloadId, PlayerRef, Registrar, ServerHost, SoundSource, SpawnReason, Tag, Text,
 };

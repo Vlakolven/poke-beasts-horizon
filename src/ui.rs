@@ -1412,7 +1412,7 @@ pub fn on_screen_mouse_pressed(mouse: [f32; 2], button: i32) -> bool {
             }
             if in_rect(mouse, b_mnt) {
                 cs.queued_c2s.push(vec![OP_TOGGLE_MOUNT, sel_u8]);
-                cs.close_screen_queued = Some(SCREEN_MAIN);
+                cs.close_screen_queued = true;
                 return true;
             }
             let b_atk = [rx + 8.0, by + 158.0, ow, 20.0];
@@ -1455,7 +1455,7 @@ pub fn on_screen_mouse_pressed(mouse: [f32; 2], button: i32) -> bool {
             } else if !cs.incoming_duel.is_empty() {
                 if in_rect(mouse, b_l) {
                     cs.queued_c2s.push(vec![OP_ACCEPT_DUEL]);
-                    cs.close_screen_queued = Some(SCREEN_MAIN);
+                    cs.close_screen_queued = true;
                     return true;
                 }
                 if in_rect(mouse, b_r) {
