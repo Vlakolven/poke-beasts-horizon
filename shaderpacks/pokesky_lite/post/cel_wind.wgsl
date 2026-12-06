@@ -1,6 +1,7 @@
 // PokeSky Lite v2.2 — Edge-preserving bilateral cartoon smoother (Zelda painterly look),
 // Toggleable grouped-shape & character ink outlines (never per-block grid!), Hyrule aerial mist,
 // and visible 3D world-space flowing wind ribbons & drifting sunlit wind motes!
+override cartoon_textures: bool = true;
 override cel_shading: f32 = 0.88;
 override enable_outlines: bool = true;
 override ink_outlines: f32 = 0.80;
@@ -34,7 +35,7 @@ fn post(input: PostInput) -> vec4<f32> {
     var dd = scene_dist;
     var dr_raw = input.depth;
     var dd_raw = input.depth;
-    let need_neighbors = input.depth > 0.00001 && (cel_shading > 0.001 || (enable_outlines && ink_outlines > 0.001));
+    let need_neighbors = input.depth > 0.00001 && ((cartoon_textures && cel_shading > 0.001) || (enable_outlines && ink_outlines > 0.001));
     if need_neighbors {
         let dl_raw = depth_at(uv_l);
         dr_raw = depth_at(uv_r);
@@ -47,7 +48,7 @@ fn post(input: PostInput) -> vec4<f32> {
     }
 
     // 1) Fast 4-tap edge-preserving bilateral cartoon smoother (removes residual pixel grain on blocks & mob skins!)
-    if cel_shading > 0.001 && input.depth > 0.00001 && scene_dist < 42.0 {
+    if cartoon_textures && cel_shading > 0.001 && input.depth > 0.00001 && scene_dist < 42.0 {
         let cl = max(textureSampleLevel(previous, nearest_sampler, uv_l, 0.0).rgb, vec3<f32>(0.0));
         let cr = max(textureSampleLevel(previous, nearest_sampler, uv_r, 0.0).rgb, vec3<f32>(0.0));
         let cu = max(textureSampleLevel(previous, nearest_sampler, uv_u, 0.0).rgb, vec3<f32>(0.0));

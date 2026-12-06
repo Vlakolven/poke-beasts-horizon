@@ -1,11 +1,12 @@
 // PokeSky Lite v2.2 — Cartoonized Zelda Breath of the Wild cel-shading & bold rim-light
 // for players, animals, monsters, and all 20 custom 3D PokeBeasts!
+override cartoon_textures: bool = true;
 override cel_shading: f32 = 0.88;
 override warm_lights: f32 = 0.55;
 
 fn entity(input: EntityInput) -> Surface {
     var raw_albedo = input.albedo.rgb;
-    if cel_shading > 0.001 && !input.full_light {
+    if cartoon_textures && cel_shading > 0.001 && !input.full_light {
         raw_albedo = cartoonize_albedo(raw_albedo, cel_shading * 0.85);
     }
 

@@ -84,7 +84,9 @@ def draw_round_panel(buf, bw, rx, ry, rw, rh, rad, top_rgb, bot_rgb, alpha, bord
             if border_rgb is not None and d > -border_w:
                 blend_px(buf, bw, x, y, (border_rgb[0], border_rgb[1], border_rgb[2], clamp_u8(cov * 255)))
             else:
-                blend_px(buf, bw, x, y, (clamp_u8(fr), clamp_u8(fg), clamp_u8(fb), clamp_u8(cov * alpha)))
+                # Subtle top-edge glass sheen inside every rounded vanilla panel & button
+                sheen = 22.0 if (y - ry) < 2.2 else 0.0
+                blend_px(buf, bw, x, y, (clamp_u8(fr + sheen), clamp_u8(fg + sheen), clamp_u8(fb + sheen), clamp_u8(cov * alpha)))
 
 
 def draw_slot_recess(buf, bw, sx, sy, sw=18, sh=18):

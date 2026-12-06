@@ -631,8 +631,16 @@ fn draw_round_box(
     fill: u32,
     border: Option<u32>,
 ) {
+    // Soft floating drop shadow for modern layered glass depth
+    let shadow = [r[0] + 1.0, r[1] + 2.0, r[2], r[3]];
+    let _ = draw_nine_slice_48(batch, "poke_beasts:gui/rbox_fill", shadow, rad, 0x5202_050D);
+
     if !draw_nine_slice_48(batch, "poke_beasts:gui/rbox_fill", r, rad, fill) {
         batch.fill(r, fill);
+    }
+    // Subtle top-edge obsidian glass highlight strip
+    if r[2] > rad * 2.0 + 4.0 && r[3] > 10.0 {
+        batch.fill([r[0] + rad, r[1] + 1.0, r[2] - rad * 2.0, 1.0], 0x26FF_FFFF);
     }
     if let Some(bc) = border {
         let _ = draw_nine_slice_48(batch, "poke_beasts:gui/rbox_ring", r, rad, bc);
@@ -659,14 +667,17 @@ fn draw_capsule_shape(batch: &mut dyn DrawContext, r: [f32; 4], color: u32) {
 }
 
 fn draw_round_bar(batch: &mut dyn DrawContext, r: [f32; 4], ratio: f32, fill_col: u32) {
-    draw_capsule_shape(batch, r, 0xD807_0B14);
+    draw_capsule_shape(batch, r, 0xE006_0A14);
     let inner_w = (r[2] - 2.0) * ratio.clamp(0.0, 1.0);
     if inner_w > 1.2 {
-        draw_capsule_shape(
-            batch,
-            [r[0] + 1.0, r[1] + 1.0, inner_w.max(r[3] - 2.0).min(r[2] - 2.0), (r[3] - 2.0).max(2.0)],
-            fill_col,
-        );
+        let bar_w = inner_w.max(r[3] - 2.0).min(r[2] - 2.0);
+        let bar_h = (r[3] - 2.0).max(2.0);
+        draw_capsule_shape(batch, [r[0] + 1.0, r[1] + 1.0, bar_w, bar_h], fill_col);
+        // Glossy top-half sheen on HP / XP / CD bars
+        if bar_h >= 4.0 && bar_w > 6.0 {
+            let cap = (bar_h * 0.45).min(bar_w * 0.35);
+            batch.fill([r[0] + 1.0 + cap, r[1] + 1.5, (bar_w - cap * 2.0).max(1.0), (bar_h * 0.32).max(1.0)], 0x42FF_FFFF);
+        }
     }
 }
 
@@ -689,7 +700,17 @@ fn draw_round_card(
     } else {
         COL_BORDER
     };
+    if selected {
+        // Subtle outer neon halo behind the selected card
+        let glow = [r[0] - 1.0, r[1] - 1.0, r[2] + 2.0, r[3] + 2.0];
+        let _ = draw_nine_slice_48(batch, "poke_beasts:gui/rbox_ring", glow, 7.0, (accent & 0x00FF_FFFF) | 0x4800_0000);
+    }
     draw_round_box(batch, r, 6.0, bg, Some(border));
+    // Crisp left neon accent pill on selected/hovered cards
+    if (selected || hover) && r[3] > 16.0 {
+        let pill_a = if selected { 0xFF00_0000 } else { 0x9900_0000 };
+        draw_capsule_shape(batch, [r[0] + 3.0, r[1] + 6.0, 2.5, r[3] - 12.0], (accent & 0x00FF_FFFF) | pill_a);
+    }
 }
 
 fn draw_round_tab(
@@ -708,6 +729,9 @@ fn draw_round_tab(
         (0xD811_192B, Some(0x8833_4973), COL_TEXT)
     };
     draw_round_box(batch, r, 5.5, bg, border);
+    if active && r[2] > 16.0 {
+        draw_capsule_shape(batch, [r[0] + 8.0, r[1] + r[3] - 2.5, r[2] - 16.0, 2.0], 0xE6FF_FFFF);
+    }
     let tw = batch.text_width(label);
     let tx = r[0] + ((r[2] - tw) * 0.5).max(3.0);
     let ty = r[1] + (r[3] - 8.0) * 0.5;
@@ -725,10 +749,14 @@ fn draw_round_btn(
     let (bg, border, txt) = if !enabled {
         (0xA010_1522, Some(0x5528_3550), 0xFF64_748B)
     } else if hover {
-        ((accent & 0x00FF_FFFF) | 0x4400_0000, Some(accent), 0xFFFF_FFFF)
+        ((accent & 0x00FF_FFFF) | 0x5400_0000, Some(0xFFFF_FFFF), 0xFFFF_FFFF)
     } else {
-        (0xDF15_2037, Some((accent & 0x00FF_FFFF) | 0xAA00_0000), COL_TEXT)
+        (0xE415_2139, Some((accent & 0x00FF_FFFF) | 0xBB00_0000), COL_TEXT)
     };
+    if enabled && hover {
+        let glow = [r[0] - 1.0, r[1] - 1.0, r[2] + 2.0, r[3] + 2.0];
+        let _ = draw_nine_slice_48(batch, "poke_beasts:gui/rbox_ring", glow, 6.0, (accent & 0x00FF_FFFF) | 0x5500_0000);
+    }
     draw_round_box(batch, r, 5.0, bg, border);
     if !label.is_empty() {
         let tw = batch.text_width(label);

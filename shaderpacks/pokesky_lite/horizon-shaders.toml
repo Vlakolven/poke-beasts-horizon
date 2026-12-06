@@ -1,7 +1,7 @@
 schema = 1
 id = "pokesky_lite"
 name = "PokeSky Lite"
-version = "2.2.0"
+version = "2.2.1"
 api = "0.2"
 description = "Texturas cartoonizadas estilo Zelda Breath of the Wild, agua realista con refraccion y espuma, suelo que refleja luz/lluvia, contornos por conjunto activables, sol/luna circulares, nubes y viento 3D (Intel UHD)."
 authors = ["PokeBeasts"]
@@ -120,6 +120,13 @@ sprites = [
     "block/lily_pad",
     "block/pale_hanging_moss*",
 ]
+
+[[options]]
+id = "cartoon_textures"
+name = "Texturas Cartoon (Activar)"
+description = "Cartooniza las texturas de Minecraft (trazo pintado suave estilo Zelda). Desactivalo para mantener las texturas normales con el resto del shader."
+type = "bool"
+default = true
 
 [[options]]
 id = "cel_shading"

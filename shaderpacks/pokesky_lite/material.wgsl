@@ -1,6 +1,7 @@
 // PokeSky Lite v2.2 — True Zelda Cartoonized Textures (mipmap brush smoothing + tonal bands),
 // Realistic Water (refraction, depth absorption, shoreline foam, caustics & Fresnel sky reflection),
 // and Light-Reflecting Ground / Wet Rain Puddles — zero extra render passes, 0% extra terrain RAM!
+override cartoon_textures: bool = true;
 override cel_shading: f32 = 0.88;
 override water_realism: f32 = 0.90;
 override ground_reflect: f32 = 0.70;
@@ -120,11 +121,11 @@ fn material(input: MaterialInput) -> Surface {
     var detail_diff = 0.15;
 
     // 1 hardware mipmap read smooths away noisy 16x16 grain into painted Zelda brush strokes!
-    if (cel_shading > 0.001 || ground_reflect > 0.001) && !input.translucent && input.fluid == 0u {
+    if ((cartoon_textures && cel_shading > 0.001) || ground_reflect > 0.001) && !input.translucent && input.fluid == 0u {
         let soft_tex = block_texture_level(input.uv, block_texture_lod() + 1.75);
         detail_diff = length(input.albedo.rgb - soft_tex.rgb);
 
-        if cel_shading > 0.001 {
+        if cartoon_textures && cel_shading > 0.001 {
             // Only blur opaque texel interiors (never bleed transparent cutout borders on flowers/leaves!)
             if soft_tex.a > 0.88 && input.albedo.a > 0.90 {
                 // Erase noisy grass/stone/dirt/wood speckles while keeping crisp structural lines (bricks, windows, ores!)
