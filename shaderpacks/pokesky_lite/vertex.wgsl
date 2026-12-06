@@ -1,6 +1,6 @@
 // PokeSky Lite v2.0 — Gentle wind-swaying grass, flowers, crops & tree leaves.
 // Never reads `tint`, `shade`, `ao`, or `face` (0% extra terrain RAM & instant load!).
-override wave_strength: f32 = 0.75;
+override wave_strength: f32 = 0.80;
 
 fn vertex(input: VertexInput) -> vec3<f32> {
     if wave_strength <= 0.001 || input.material == 0u {

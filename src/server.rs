@@ -231,6 +231,15 @@ struct PendingCapture {
 }
 
 #[derive(Clone)]
+struct FlyingBall {
+    entity_id: u32,
+    entity: EntityRef,
+    player: u128,
+    ball_kind: u8,
+    expires_tick: u64,
+}
+
+#[derive(Clone)]
 struct WildMobMeta {
     level: u16,
     next_ability_tick: u64,
@@ -280,6 +289,7 @@ pub struct ServerState {
     pub tick: u64,
     pub rng_state: u64,
     pending_captures: Vec<PendingCapture>,
+    flying_balls: Vec<FlyingBall>,
     wild_mobs: HashMap<u32, WildMobMeta>,
     healing_sessions: HashMap<u128, HealingSession>,
     pending_trades: HashMap<u128, TradeOffer>,   // key = recipient
@@ -791,6 +801,211 @@ pub fn on_player_logged_out(host: &mut dyn ServerHost, uuid: u128) {
         if let Some(s) = snap {
             save_list_disk(host, party_path(uuid), &s);
         }
+    }
+}
+
+/// Visual 3D body hit envelope for custom creatures whose models are larger than their vanilla template hitbox.
+pub fn custom_body_hit(ball_pos: [f64; 3], mob_pos: [f64; 3], kind_id: &str) -> bool {
+    let (radius, height) = match kind_id {
+        "poke_beasts:giraffe"
+        | "poke_beasts:elephant"
+        | "poke_beasts:frost_golem"
+        | "poke_beasts:crystal_dragon"
+        | "poke_beasts:magma_drake" => (1.55_f64, 3.1_f64),
+        "poke_beasts:gorilla"
+        | "poke_beasts:rhino"
+        | "poke_beasts:forest_bear"
+        | "poke_beasts:lion"
+        | "poke_beasts:tiger"
+        | "poke_beasts:orca"
+        | "poke_beasts:shark"
+        | "poke_beasts:storm_griffin"
+        | "poke_beasts:phoenix"
+        | "poke_beasts:shadow_stalker" => (1.35_f64, 2.35_f64),
+        _ => (1.10_f64, 1.55_f64),
+    };
+    let dx = ball_pos[0] - mob_pos[0];
+    let dz = ball_pos[2] - mob_pos[2];
+    let dy = ball_pos[1] - mob_pos[1];
+    (dx * dx + dz * dz) <= radius * radius && (-0.25..=height).contains(&dy)
+}
+
+pub fn on_projectile_launch(
+    host: &mut dyn ServerHost,
+    player_uuid: Option<u128>,
+    entity_id: u32,
+    kind: &str,
+) {
+    let Some(ball_kind) = ball_kind_of_thrown(kind) else {
+        return;
+    };
+    let Some(player) = player_uuid else {
+        return;
+    };
+    let Some(entity) = host.entity(entity_id) else {
+        return;
+    };
+    let mut st = state().lock().unwrap();
+    let exp = st.tick.wrapping_add(80);
+    st.flying_balls.push(FlyingBall {
+        entity_id,
+        entity,
+        player,
+        ball_kind,
+        expires_tick: exp,
+    });
+}
+
+pub fn on_projectile_impact(
+    host: &mut dyn ServerHost,
+    dimension: &str,
+    projectile_id: u32,
+    kind: &str,
+    owner_id: u32,
+    direct_entity: Option<u32>,
+    at: [f64; 3],
+) -> bool {
+    let Some(ball_kind) = ball_kind_of_thrown(kind) else {
+        return false;
+    };
+    let tracked_player = {
+        let mut st = state().lock().unwrap();
+        let found = st
+            .flying_balls
+            .iter()
+            .find(|b| b.entity_id == projectile_id)
+            .map(|b| b.player);
+        st.flying_balls.retain(|b| b.entity_id != projectile_id);
+        found
+    };
+
+    let player_opt = host
+        .entity(owner_id)
+        .and_then(|e| e.uuid(host))
+        .and_then(|u| host.player(u))
+        .or_else(|| tracked_player.and_then(|u| host.player(u)));
+    let Some(player) = player_opt else {
+        return false;
+    };
+
+    // 1) Direct entity hit on template hitbox
+    if let Some(tid) = direct_entity
+        && let Some(target) = host.entity(tid)
+        && begin_capture_attempt(host, player, target, ball_kind)
+    {
+        return true;
+    }
+
+    // 2) Splash-assist when a ball clips the ground/wall right beside a catchable creature
+    let Some(level) = host.level(dimension) else {
+        return false;
+    };
+    let min = [at[0] - 2.1, at[1] - 2.2, at[2] - 2.1];
+    let max = [at[0] + 2.1, at[1] + 1.4, at[2] + 2.1];
+    let Some(nearby) = level.entities_in(host, min, max) else {
+        return false;
+    };
+    let (active_ids, pending_ids): (HashSet<u32>, HashSet<u32>) = {
+        let st = state().lock().unwrap();
+        (
+            st.active.keys().copied().collect(),
+            st.pending_captures.iter().map(|c| c.target_id).collect(),
+        )
+    };
+    let best = nearby
+        .into_iter()
+        .filter_map(|e| {
+            let eid = e.id();
+            if eid == owner_id || eid == projectile_id || active_ids.contains(&eid) || pending_ids.contains(&eid) {
+                return None;
+            }
+            if !LivingRef::new(e).alive(host).unwrap_or(false) {
+                return None;
+            }
+            let kind_str = e.kind(host)?.id(host);
+            let sp = find_species(&kind_str)?;
+            let epos = e.position(host)?;
+            let d2 = dist_sq(at, [epos[0], epos[1] + if sp.is_custom { 0.9 } else { 0.5 }, epos[2]]);
+            let max_r2 = if sp.is_custom { 4.8 } else { 2.6 };
+            (d2 <= max_r2).then_some((d2, e))
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, e)| e);
+
+    if let Some(target) = best {
+        return begin_capture_attempt(host, player, target, ball_kind);
+    }
+    false
+}
+
+/// Checks active flying Capture Balls against the full 3D visual body of custom creatures
+/// so shots aimed at a Gorilla's chest or a Giraffe's head never pass over their wolf template hitbox.
+fn process_flying_balls(host: &mut dyn ServerHost, level: LevelRef) {
+    let (now, balls, active_ids, pending_ids): (u64, Vec<FlyingBall>, HashSet<u32>, HashSet<u32>) = {
+        let mut st = state().lock().unwrap();
+        let now = st.tick;
+        st.flying_balls.retain(|b| now <= b.expires_tick);
+        if st.flying_balls.is_empty() {
+            return;
+        }
+        (
+            now,
+            st.flying_balls.clone(),
+            st.active.keys().copied().collect(),
+            st.pending_captures.iter().map(|c| c.target_id).collect(),
+        )
+    };
+    let _ = now;
+    let mut consumed = Vec::new();
+    for b in balls {
+        if b.entity.level(host) != Some(level) {
+            continue;
+        }
+        let Some(bpos) = b.entity.position(host) else {
+            consumed.push(b.entity_id);
+            continue;
+        };
+        let min = [bpos[0] - 2.0, bpos[1] - 3.2, bpos[2] - 2.0];
+        let max = [bpos[0] + 2.0, bpos[1] + 0.8, bpos[2] + 2.0];
+        let Some(nearby) = level.entities_in(host, min, max) else {
+            continue;
+        };
+        let mut hit_target = None;
+        for e in nearby {
+            let eid = e.id();
+            if eid == b.entity_id || active_ids.contains(&eid) || pending_ids.contains(&eid) {
+                continue;
+            }
+            if !LivingRef::new(e).alive(host).unwrap_or(false) {
+                continue;
+            }
+            let Some(kind_str) = e.kind(host).map(|k| k.id(host)) else {
+                continue;
+            };
+            let Some(sp) = find_species(&kind_str) else {
+                continue;
+            };
+            if !sp.is_custom {
+                continue;
+            }
+            if let Some(epos) = e.position(host)
+                && custom_body_hit(bpos, epos, sp.id)
+            {
+                hit_target = Some(e);
+                break;
+            }
+        }
+        if let Some(target) = hit_target
+            && let Some(player) = host.player(b.player)
+            && begin_capture_attempt(host, player, target, b.ball_kind)
+        {
+            let _ = b.entity.discard(host);
+            consumed.push(b.entity_id);
+        }
+    }
+    if !consumed.is_empty() {
+        let mut st = state().lock().unwrap();
+        st.flying_balls.retain(|b| !consumed.contains(&b.entity_id));
     }
 }
 
@@ -3096,6 +3311,8 @@ pub fn on_level_tick_post(host: &mut dyn ServerHost, level: LevelRef) {
         }
         st.tick
     };
+
+    process_flying_balls(host, level);
 
     if is_overworld {
         process_pending_captures(host);

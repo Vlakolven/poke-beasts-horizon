@@ -1,63 +1,76 @@
-// PokeSky Lite v2.0 — Crisp Cel-Shading ink outlines (zero false ground lines) +
+// PokeSky Lite v2.1 — Crisp BotW Cel-Shading ink outlines, Hyrule pastel aerial mist &
 // visible 3D world-space flowing wind ribbons & drifting sunlit wind motes (occluded by terrain!).
-override ink_outlines: f32 = 0.55;
-override wind_particles: f32 = 0.80;
+override ink_outlines: f32 = 0.65;
+override botw_mist: f32 = 0.65;
+override wind_particles: f32 = 0.95;
 
 fn linear_dist(uv: vec2<f32>, d: f32) -> f32 {
     if d <= 0.00001 {
-        return 120.0;
+        return 140.0;
     }
-    return min(length(view_position(uv, d)), 120.0);
+    return min(length(view_position(uv, d)), 140.0);
 }
 
 fn post(input: PostInput) -> vec4<f32> {
     var col = max(input.color.rgb, vec3<f32>(0.0));
     let scene_dist = linear_dist(input.uv, input.depth);
+    let day_w = daylight();
+    let low = sun_low();
+    let outdoor = select(0.0, smoothstep(0.28, 0.72, frame.eye_light_smooth.y), frame.dimension == 0);
 
-    // 1) Stylized Cel-Shading ink outlines (depth foreground silhouettes + block normal creases)
-    if ink_outlines > 0.001 && input.depth > 0.00001 && scene_dist < 48.0 {
+    // 1) Crisp Cel-Shading ink outlines (foreground silhouettes + block normal creases, zero ground artifacts)
+    if ink_outlines > 0.001 && input.depth > 0.00001 && scene_dist < 54.0 {
         let px = 1.0 / frame.resolution;
         let dl = linear_dist(input.uv - vec2<f32>(px.x, 0.0), depth_at(input.uv - vec2<f32>(px.x, 0.0)));
         let dr = linear_dist(input.uv + vec2<f32>(px.x, 0.0), depth_at(input.uv + vec2<f32>(px.x, 0.0)));
         let du = linear_dist(input.uv - vec2<f32>(0.0, px.y), depth_at(input.uv - vec2<f32>(0.0, px.y)));
         let dd = linear_dist(input.uv + vec2<f32>(0.0, px.y), depth_at(input.uv + vec2<f32>(0.0, px.y)));
 
-        // Balanced jump cancels linear slopes on flat receding floors while catching true 1px foreground silhouettes!
+        // Balanced jump cancels linear slopes on flat receding floors while catching crisp 1px silhouettes!
         let jump_x = max(dr - scene_dist, dl - scene_dist) - abs(min(dr - scene_dist, dl - scene_dist));
         let jump_y = max(dd - scene_dist, du - scene_dist) - abs(min(dd - scene_dist, du - scene_dist));
-        let rel_jump = max(jump_x, jump_y) / max(scene_dist, 1.4);
-        var sil_edge = smoothstep(0.11, 0.28, rel_jump);
+        let rel_jump = max(jump_x, jump_y) / max(scene_dist, 1.2);
+        var sil_edge = smoothstep(0.08, 0.22, rel_jump);
 
-        // Normal creases on solid terrain (softened strongly on leaves & tall grass)
+        // Normal creases on solid terrain (softened strongly on leaves & grass)
         let texel = vec2<i32>(input.uv * frame.resolution);
         let s0 = surface_at(texel);
         var crease_edge = 0.0;
         if s0.present {
             let sx = surface_at(texel + vec2<i32>(1, 0));
             let sy = surface_at(texel + vec2<i32>(0, 1));
-            let foliage_damp = select(1.0, 0.12, s0.data > 0.5);
-            sil_edge *= select(1.0, 0.36, s0.data > 0.5);
+            let foliage_damp = select(1.0, 0.14, s0.data > 0.5);
+            sil_edge *= select(1.0, 0.42, s0.data > 0.5);
 
-            if sx.present && abs(dr - scene_dist) < 0.75 {
+            if sx.present && abs(dr - scene_dist) < 0.8 {
                 let dnx = 1.0 - max(dot(s0.normal, sx.normal), 0.0);
-                crease_edge = max(crease_edge, smoothstep(0.30, 0.60, dnx));
+                crease_edge = max(crease_edge, smoothstep(0.28, 0.55, dnx));
             }
-            if sy.present && abs(dd - scene_dist) < 0.75 {
+            if sy.present && abs(dd - scene_dist) < 0.8 {
                 let dny = 1.0 - max(dot(s0.normal, sy.normal), 0.0);
-                crease_edge = max(crease_edge, smoothstep(0.30, 0.60, dny));
+                crease_edge = max(crease_edge, smoothstep(0.28, 0.55, dny));
             }
-            crease_edge *= 0.42 * foliage_damp;
+            crease_edge *= 0.48 * foliage_damp;
         }
 
-        let dist_fade = (1.0 - smoothstep(18.0, 46.0, scene_dist)) * (1.0 - frame.in_water * 0.85);
+        let dist_fade = (1.0 - smoothstep(22.0, 52.0, scene_dist)) * (1.0 - frame.in_water * 0.85);
         let edge = clamp(max(sil_edge, crease_edge), 0.0, 1.0) * dist_fade * ink_outlines;
-        // Artistic dark indigo-charcoal ink instead of harsh black
-        let ink_tint = mix(vec3<f32>(0.18, 0.20, 0.28), vec3<f32>(0.10, 0.13, 0.22), nightfall());
-        col = mix(col, col * ink_tint, edge * 0.76);
+        let ink_tint = mix(vec3<f32>(0.15, 0.19, 0.30), vec3<f32>(0.08, 0.12, 0.22), nightfall());
+        col = mix(col, col * ink_tint, edge * 0.82);
     }
 
-    // 2) Visible 3D world-space flowing wind ribbons & drifting sunlit wind motes (outdoors in Overworld!)
-    let outdoor = select(0.0, smoothstep(0.28, 0.72, frame.eye_light_smooth.y), frame.dimension == 0);
+    // 2) Sweeping Breath of the Wild pastel aerial perspective mist on distant hills & mountains
+    if botw_mist > 0.001 && outdoor > 0.01 && input.depth > 0.00001 && frame.in_water < 0.2 && frame.in_lava < 0.2 {
+        let mist_fac = smoothstep(28.0, 128.0, scene_dist) * botw_mist * outdoor * 0.40;
+        let day_mist = vec3<f32>(0.44, 0.72, 0.96);
+        let set_mist = vec3<f32>(0.96, 0.52, 0.34);
+        let nht_mist = vec3<f32>(0.04, 0.08, 0.18);
+        var mist_col = mix(nht_mist, mix(day_mist, set_mist, low * 0.85), day_w);
+        mist_col = mix(mist_col, vec3<f32>(0.24, 0.30, 0.38), frame.rain * 0.75);
+        col = mix(col, mist_col, mist_fac);
+    }
+
+    // 3) Visible 3D world-space flowing wind ribbons & drifting sunlit wind motes (outdoors in Overworld!)
     let wind_vis = wind_particles * outdoor * (1.0 - frame.in_water) * (1.0 - frame.in_lava);
     if wind_vis > 0.001 {
         let p_near = view_position(input.uv, 0.5);
@@ -68,17 +81,14 @@ fn post(input: PostInput) -> vec4<f32> {
         let rain_speed = 1.0 + frame.rain * 0.55;
         let t = frame.time;
 
-        // Time-of-day wind palette (airy cream-cyan by day, golden-peach at sunset, silver-aqua at night)
-        let low = sun_low();
-        let day_w = daylight();
         let ribbon_base = mix(
-            vec3<f32>(0.48, 0.68, 0.96),
-            mix(vec3<f32>(0.94, 0.98, 1.04), vec3<f32>(1.08, 0.78, 0.52), low),
+            vec3<f32>(0.54, 0.74, 1.02),
+            mix(vec3<f32>(0.98, 1.00, 1.06), vec3<f32>(1.14, 0.82, 0.54), low),
             day_w,
         );
         let mote_base = mix(
-            vec3<f32>(0.62, 0.92, 0.82),
-            mix(vec3<f32>(1.05, 0.98, 0.80), vec3<f32>(1.15, 0.76, 0.44), low),
+            vec3<f32>(0.68, 0.96, 0.86),
+            mix(vec3<f32>(1.08, 1.00, 0.80), vec3<f32>(1.18, 0.78, 0.46), low),
             day_w,
         );
 
@@ -96,8 +106,7 @@ fn post(input: PostInput) -> vec4<f32> {
                 let cell = floor(sample_p / 7.0);
                 let h = hash33(cell + vec3<f32>(fi * 17.0, 0.0, fi * 11.0));
 
-                // ~48% of voxels hold a wind streak (denser during rain gusts)
-                let thresh = mix(0.52, 0.34, frame.rain);
+                let thresh = mix(0.48, 0.30, frame.rain);
                 if h.x > thresh {
                     let rc = (cell + vec3<f32>(0.5, 0.28 + h.y * 0.44, 0.5)) * 7.0;
                     let proj = dot(rc - cam_f, ray_dir);
@@ -110,13 +119,12 @@ fn post(input: PostInput) -> vec4<f32> {
 
                         let u_norm = clamp(along / 1.95, -1.0, 1.0);
                         let len_fade = max(1.0 - u_norm * u_norm, 0.0);
-                        let thick = (0.046 + proj * 0.0024) * (0.28 + 0.72 * len_fade);
+                        let thick = (0.055 + proj * 0.0028) * (0.28 + 0.72 * len_fade);
                         let streak = smoothstep(thick, thick * 0.16, r_perp) * len_fade * len_fade;
 
-                        // Gentle breathing gust fade so streaks glide in and dissolve naturally
-                        let life = 0.45 + 0.55 * sin(t * 1.15 + h.z * 23.0 + fi * 2.1);
-                        let depth_fade = (1.0 - fi * 0.22) * smoothstep(2.2, 4.5, proj);
-                        wind_accum += ribbon_base * streak * life * depth_fade * 0.46;
+                        let life = 0.48 + 0.52 * sin(t * 1.15 + h.z * 23.0 + fi * 2.1);
+                        let depth_fade = (1.0 - fi * 0.20) * smoothstep(2.2, 4.5, proj);
+                        wind_accum += ribbon_base * streak * life * depth_fade * 0.56;
                     }
                 }
             }
@@ -134,25 +142,24 @@ fn post(input: PostInput) -> vec4<f32> {
                 let mcell = floor(mp / 3.2);
                 let hm = hash33(mcell + vec3<f32>(31.0 + fj * 13.0, 7.0, 19.0));
 
-                if hm.x > 0.38 {
+                if hm.x > 0.36 {
                     let bob = 0.20 * sin(t * 2.0 + hm.y * 19.0 + mcell.x);
                     let mc = (mcell + vec3<f32>(0.24 + hm.x * 0.52, 0.24 + hm.y * 0.52, 0.24 + hm.z * 0.52)) * 3.2
                         + vec3<f32>(0.0, bob, 0.0);
                     let mproj = dot(mc - cam_m, ray_dir);
                     if mproj > 1.4 && mproj < scene_dist - 0.22 {
                         let perp = length((cam_m + ray_dir * mproj) - mc);
-                        let m_rad = 0.026 + mproj * 0.0015;
+                        let m_rad = 0.029 + mproj * 0.0017;
                         let dot_mask = smoothstep(m_rad, m_rad * 0.18, perp);
                         let glint = 0.55 + 0.45 * sin(t * 3.1 + hm.z * 37.0);
                         let m_fade = (1.0 - fj * 0.20) * smoothstep(1.4, 3.0, mproj);
-                        wind_accum += mote_base * dot_mask * glint * m_fade * 0.62;
+                        wind_accum += mote_base * dot_mask * glint * m_fade * 0.70;
                     }
                 }
             }
         }
 
-        // Soft additive-screen blend so wind looks silky and translucent against both bright sky & dark forests
-        col += wind_accum * wind_vis * (0.62 + 0.38 * (1.0 - clamp(luminance(col), 0.0, 1.0)));
+        col += wind_accum * wind_vis * (0.64 + 0.36 * (1.0 - clamp(luminance(col), 0.0, 1.0)));
     }
 
     return vec4<f32>(max(col, vec3<f32>(0.0)), 1.0);

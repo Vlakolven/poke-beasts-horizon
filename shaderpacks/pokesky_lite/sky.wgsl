@@ -1,6 +1,6 @@
 // PokeSky Lite v2.0 — Circular Sun, Cratered Circular Moon with real lunar phases,
 // twinkling stars, realistic sunlit procedural clouds & soft Northern Aurora.
-override clouds: f32 = 0.80;
+override clouds: f32 = 0.85;
 override sun_glow: f32 = 0.80;
 override aurora: f32 = 0.65;
 

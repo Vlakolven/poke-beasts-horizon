@@ -1,4 +1,4 @@
-// PokeSky Lite v2.0 — Shared helpers (pure ALU, zero textures, Intel UHD friendly).
+// PokeSky Lite v2.1 — Shared helpers (pure ALU, zero textures, Intel UHD friendly).
 
 // Cohesive horizontal breeze direction shared across clouds, swaying foliage and 3D wind ribbons.
 const WIND_DIR = vec2<f32>(0.852803, 0.522233);
@@ -61,19 +61,18 @@ fn fbm3(p_in: vec2<f32>) -> f32 {
     var amp = 0.54;
     for (var i = 0; i < 3; i++) {
         v += amp * noise2(p);
-        // Rotate & scale each octave so clouds never form visible grid lines.
         p = vec2<f32>(p.x * 1.62 - p.y * 1.24, p.x * 1.24 + p.y * 1.62) + vec2<f32>(17.3, 9.1);
         amp *= 0.48;
     }
     return v;
 }
 
-// Silky 4-tier anime cel-shading lighting ramp (operates on gamma brightness 0..1+).
+// Crisp 3-band Breath of the Wild cel-shading ramp (narrow painted transitions!).
 fn cel_ramp(x: f32) -> f32 {
-    let s1 = smoothstep(0.16, 0.25, x);
-    let s2 = smoothstep(0.42, 0.53, x);
-    let s3 = smoothstep(0.72, 0.84, x);
-    let banded = 0.08 + 0.24 * s1 + 0.32 * s2 + 0.36 * s3;
-    let base = mix(x, banded, smoothstep(0.03, 0.14, x));
-    return base + max(x - 1.0, 0.0);
+    let s1 = smoothstep(0.28, 0.34, x);
+    let s2 = smoothstep(0.64, 0.70, x);
+    let banded = 0.24 + 0.44 * s1 + 0.46 * s2;
+    // Keep very dark caves readable without flattening pitch black, and preserve HDR > 1.0
+    let base = mix(x, banded, smoothstep(0.05, 0.16, x));
+    return base + max(x - 1.14, 0.0);
 }

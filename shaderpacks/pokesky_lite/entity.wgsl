@@ -1,5 +1,6 @@
-// PokeSky Lite v2.0 — Stylized anime cel-shading & sunlit rim light for players, mobs & PokeBeasts!
-override cel_shading: f32 = 0.65;
+// PokeSky Lite v2.1 — Iconic Breath of the Wild sharp 2-tone cel-shading & bright sunlit rim-light
+// for players, animals, monsters, and all 20 custom 3D PokeBeasts!
+override cel_shading: f32 = 0.85;
 override warm_lights: f32 = 0.55;
 
 fn entity(input: EntityInput) -> Surface {
@@ -23,25 +24,28 @@ fn entity(input: EntityInput) -> Surface {
         let sky_l = input.light.y;
         let light_dir = frame.light_direction / max(length(frame.light_direction), 0.0001);
         let view_dir = -input.position / max(length(input.position), 0.001);
+        let day_w = daylight();
+        let clear = 1.0 - frame.rain * 0.50;
 
-        // 1) Crisp 3-tier anime cel-shading + sunlit Fresnel rim highlight
+        // 1) Sharp Breath of the Wild cel terminator + painted cool shadow + bold rim highlight!
         if cel_shading > 0.001 {
             let ndotl = dot(input.normal, light_dir);
-            // Smooth-stepped anime shadow / midtone / bright highlight bands
-            let band1 = smoothstep(-0.22, -0.04, ndotl);
-            let band2 = smoothstep(0.32, 0.50, ndotl);
-            let cel_factor = 0.72 + 0.24 * band1 + 0.16 * band2;
+            // Razor-crisp anime shadow/light boundary + top sunlit pop
+            let lit_band = smoothstep(-0.08, 0.04, ndotl);
+            let hi_band = smoothstep(0.54, 0.64, ndotl);
+            let cel_factor = 0.48 + 0.62 * lit_band + 0.16 * hi_band;
 
-            // Cool anime shadow tint on the unlit side of mobs & PokeBeasts
-            let shadow_tint = mix(vec3<f32>(0.84, 0.90, 1.12), vec3<f32>(1.0), band1);
-            let cel_col = col * cel_factor * mix(vec3<f32>(1.0), shadow_tint, sky_l * 0.55);
+            // Painted cobalt-indigo shadow half vs warm Hyrule sunlit half
+            let shadow_tint = mix(vec3<f32>(0.68, 0.80, 1.24), vec3<f32>(1.06, 1.02, 0.93), lit_band);
+            let tint_mix = mix(vec3<f32>(1.0), shadow_tint, (0.35 + 0.65 * sky_l) * (1.0 - block_l * 0.65));
+            let cel_col = col * cel_factor * tint_mix;
             col = mix(col, cel_col, cel_shading);
 
-            // Crisp sunlit / moonlit silhouette rim light
+            // Signature BotW hard-stepped sunlit rim edge around character & creature silhouettes!
             let fresnel = 1.0 - abs(dot(view_dir, input.normal));
-            let rim = smoothstep(0.56, 0.84, fresnel) * smoothstep(-0.18, 0.45, ndotl);
-            let rim_tint = mix(vec3<f32>(0.50, 0.70, 1.0), vec3<f32>(1.0, 0.93, 0.76), daylight());
-            col += flashed * rim_tint * rim * sky_l * cel_shading * (1.0 - frame.rain * 0.55) * 0.42;
+            let rim = smoothstep(0.50, 0.60, fresnel) * smoothstep(-0.24, 0.30, ndotl);
+            let rim_tint = mix(vec3<f32>(0.52, 0.74, 1.08), vec3<f32>(1.12, 1.00, 0.76), day_w);
+            col += flashed * rim_tint * rim * (0.25 + 0.75 * sky_l) * cel_shading * clear * 0.74;
         }
 
         // 2) Warm torchlight consistency with terrain
@@ -50,7 +54,7 @@ fn entity(input: EntityInput) -> Surface {
             col *= mix(vec3<f32>(1.0), vec3<f32>(1.18, 0.98, 0.76), torch * 0.80);
         }
 
-        // 3) Subtle moonlit fill at night so dark mobs & PokeBeasts stay readable
+        // 3) Subtle moonlit fill at night so dark mobs & PokeBeasts stay crisp
         let night = nightfall();
         if night > 0.01 && sky_l > 0.05 {
             let moon_fill = sky_l * sky_l * night * (1.0 - block_l * 0.75);

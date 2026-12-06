@@ -1,9 +1,9 @@
 schema = 1
 id = "pokesky_lite"
 name = "PokeSky Lite"
-version = "2.0.0"
+version = "2.1.0"
 api = "0.2"
-description = "Sol y luna circulares con fases, nubes volumetricas realistas, vegetacion al viento, particulas de viento 3D y cel-shading estilo anime (calibrado para Intel UHD)."
+description = "Cel-shading estilo Zelda Breath of the Wild, sol y luna circulares con fases, nubes realistas, vegetacion al viento, rafagas de viento 3D y niebla Hyrule (calibrado para Intel UHD)."
 authors = ["PokeBeasts"]
 license = "MIT"
 shared = ["common.wgsl"]
@@ -22,15 +22,15 @@ name = "Vegetacion al viento"
 
 [material]
 file = "material.wgsl"
-name = "Cel-Shading, Luces y Agua"
+name = "Cel-Shading BotW, Luces y Agua"
 
 [entity]
 file = "entity.wgsl"
-name = "Cel-Shading Entidades"
+name = "Cel-Shading Entidades BotW"
 
 [[post]]
 file = "post/cel_wind.wgsl"
-name = "Contornos Cel y Viento"
+name = "Contornos Cel, Niebla y Viento"
 
 [[post]]
 file = "post/glow.wgsl"
@@ -122,11 +122,61 @@ sprites = [
 ]
 
 [[options]]
+id = "cel_shading"
+name = "Cel-Shading (Breath of the Wild)"
+description = "Bandas marcadas de luz calida, sombras azuladas pintadas y brillo de borde (rim-light) en terreno y criaturas."
+type = "float"
+default = 0.85
+min = 0.0
+max = 1.0
+step = 0.05
+
+[[options]]
+id = "ink_outlines"
+name = "Contornos Cel (Tinta)"
+description = "Lineas nitidas de tinta en siluetas de criaturas, arboles y bordes de bloques."
+type = "float"
+default = 0.65
+min = 0.0
+max = 1.0
+step = 0.05
+
+[[options]]
+id = "botw_mist"
+name = "Niebla Hyrule (Distancia)"
+description = "Perspectiva aerea azul pastel en colinas y montanas lejanas estilo Breath of the Wild."
+type = "float"
+default = 0.65
+min = 0.0
+max = 1.0
+step = 0.05
+
+[[options]]
+id = "wind_particles"
+name = "Particulas de viento"
+description = "Rafagas curvas y motas de viento visibles flotando en el aire al exterior."
+type = "float"
+default = 0.95
+min = 0.0
+max = 1.5
+step = 0.05
+
+[[options]]
+id = "wave_strength"
+name = "Movimiento vegetacion"
+description = "Brisa suave en pasto, flores, cultivos y hojas de los arboles."
+type = "float"
+default = 0.80
+min = 0.0
+max = 1.5
+step = 0.05
+
+[[options]]
 id = "clouds"
 name = "Nubes realistas"
 description = "Nubes procedurales suaves con luz solar, sombras y colores al atardecer."
 type = "float"
-default = 0.80
+default = 0.85
 min = 0.0
 max = 1.0
 step = 0.05
@@ -152,46 +202,6 @@ max = 1.0
 step = 0.05
 
 [[options]]
-id = "wave_strength"
-name = "Movimiento vegetacion"
-description = "Brisa suave en pasto, flores, cultivos y hojas de los arboles."
-type = "float"
-default = 0.75
-min = 0.0
-max = 1.5
-step = 0.05
-
-[[options]]
-id = "cel_shading"
-name = "Cel-Shading (Anime)"
-description = "Sombreado estilizado por bandas en terreno, animales, monstruos y jugadores."
-type = "float"
-default = 0.65
-min = 0.0
-max = 1.0
-step = 0.05
-
-[[options]]
-id = "ink_outlines"
-name = "Contornos Cel (Tinta)"
-description = "Lineas sutiles de tinta alrededor de siluetas y bordes de bloques cercanos."
-type = "float"
-default = 0.55
-min = 0.0
-max = 1.0
-step = 0.05
-
-[[options]]
-id = "wind_particles"
-name = "Particulas de viento"
-description = "Rafagas y motas de viento visibles flotando en el aire al exterior."
-type = "float"
-default = 0.80
-min = 0.0
-max = 1.5
-step = 0.05
-
-[[options]]
 id = "warm_lights"
 name = "Luces calidas"
 description = "Tono acogedor dorado en antorchas, linternas, fogatas y bloques emisivos."
@@ -204,9 +214,9 @@ step = 0.05
 [[options]]
 id = "water_shimmer"
 name = "Reflejo de agua"
-description = "Brillo suave del sol y la luna sobre la superficie del agua."
+description = "Agua turquesa estilizada con destellos cel-shaded del sol y la luna."
 type = "float"
-default = 0.65
+default = 0.70
 min = 0.0
 max = 1.0
 step = 0.05
@@ -216,7 +226,7 @@ id = "glow"
 name = "Resplandor (Bloom)"
 description = "Halo suave alrededor del sol, antorchas, lava y luces (8 taps rapidos)."
 type = "float"
-default = 0.32
+default = 0.34
 min = 0.0
 max = 1.0
 step = 0.05
@@ -226,7 +236,7 @@ id = "warmth"
 name = "Calidez solar"
 description = "Bano dorado al atardecer y frescura plateada de noche."
 type = "float"
-default = 0.35
+default = 0.38
 min = 0.0
 max = 1.0
 step = 0.05
@@ -235,7 +245,7 @@ step = 0.05
 id = "saturation"
 name = "Saturacion"
 type = "float"
-default = 1.14
+default = 1.18
 min = 0.5
 max = 1.6
 step = 0.05

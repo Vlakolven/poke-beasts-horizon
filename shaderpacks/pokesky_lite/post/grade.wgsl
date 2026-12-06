@@ -1,6 +1,6 @@
 // PokeSky Lite v2.0 — Crisp golden-hour warmth, twilight coolness, vibrant cel-friendly contrast & subtle vignette.
-override warmth: f32 = 0.35;
-override saturation: f32 = 1.14;
+override warmth: f32 = 0.38;
+override saturation: f32 = 1.18;
 override vignette: bool = true;
 
 fn post(input: PostInput) -> vec4<f32> {

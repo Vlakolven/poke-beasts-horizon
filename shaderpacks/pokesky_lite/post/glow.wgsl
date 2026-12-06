@@ -1,5 +1,5 @@
 // PokeSky Lite v2.0 — Ultra-fast 8-tap soft bloom tuned for Intel UHD Graphics.
-override glow: f32 = 0.32;
+override glow: f32 = 0.34;
 
 fn bright(uv: vec2<f32>) -> vec3<f32> {
     let c = textureSampleLevel(previous, linear_sampler, uv, 0.0).rgb;

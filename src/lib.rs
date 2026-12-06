@@ -16,17 +16,18 @@ use std::sync::Arc;
 
 use mod_api::{
     AttackEntityEvent, CameraPoseEvent, ClientHost, ClientTickPostEvent, CustomSpawnerTickEvent,
-    EntityInteractEvent, Flow, Hand, Hooks, Host, HostSide, IPayloadContext, IPayloadHandler,
-    InteractionResult, KeyConflictContext, KeyRegistration, LevelDimension, LevelTickPostEvent,
-    LivingDeathEvent, ModifyCustomSpawnersEvent, PayloadBytes, PayloadHandleError, PayloadId,
-    PlayerLoggedInEvent, PlayerLoggedOutEvent, ProjectileImpactEvent,
-    RegisterEntityRenderersEvent, Registrar, RegistrationContext, RenderGuiPostEvent,
-    RightClickBlockEvent, RightClickItemEvent, ScreenCharTypedPreEvent, ScreenKeyPressedPreEvent,
-    ScreenMouseButtonPressedPreEvent, ScreenRenderPostEvent, ServerHost, SpawnerKey,
+    EntityInteractEvent, Flow, Hand, HearsProjectileImpactsEvent, Hooks, Host, HostSide,
+    IPayloadContext, IPayloadHandler, InteractionResult, KeyConflictContext, KeyRegistration,
+    LevelDimension, LevelTickPostEvent, LivingDeathEvent, ModifyCustomSpawnersEvent, PayloadBytes,
+    PayloadHandleError, PayloadId, PlayerLoggedInEvent, PlayerLoggedOutEvent,
+    ProjectileImpactEvent, ProjectileLaunchEvent, RegisterEntityRenderersEvent, Registrar,
+    RegistrationContext, RenderGuiPostEvent, RightClickBlockEvent, RightClickItemEvent,
+    ScreenCharTypedPreEvent, ScreenKeyPressedPreEvent, ScreenMouseButtonPressedPreEvent,
+    ScreenRenderPostEvent, ServerHost, SpawnerKey,
 };
 
 use crate::net::{OP_REQUEST_SYNC, PAYLOAD_C2S, PAYLOAD_S2C};
-use crate::server::{ball_kind_of_thrown, init_keys_from_registrar, KEYS};
+use crate::server::{init_keys_from_registrar, KEYS};
 
 pub const ID: &str = "poke_beasts";
 pub const KEY_OPEN_UI: &str = "open_ui";
@@ -136,27 +137,29 @@ impl Hooks for PokeBeastsMod {
         server::on_player_logged_out(host, event.player);
     }
 
+    // Required by Horizon so `projectile_impact` is dispatched for thrown Capture Balls.
+    fn hears_projectile_impacts(&self, _host: &dyn Host, event: &mut HearsProjectileImpactsEvent) {
+        event.hears = true;
+    }
+
+    fn projectile_launch(&self, host: &mut dyn ServerHost, event: &mut ProjectileLaunchEvent<'_>) {
+        server::on_projectile_launch(host, event.player, event.entity, event.kind);
+    }
+
     fn projectile_impact(&self, host: &mut dyn ServerHost, event: &mut ProjectileImpactEvent<'_>) -> Flow {
-        let Some(ball_kind) = ball_kind_of_thrown(event.kind) else {
-            return Flow::Continue;
-        };
-        let Some(target_id) = event.entity else {
-            return Flow::Continue;
-        };
-        let Some(target) = host.entity(target_id) else {
-            return Flow::Continue;
-        };
-        // Resolve the throwing player from event.owner entity ID
-        let Some(owner_ent) = host.entity(event.owner) else {
-            return Flow::Continue;
-        };
-        let Some(owner_uuid) = owner_ent.uuid(host) else {
-            return Flow::Continue;
-        };
-        let Some(player) = host.player(owner_uuid) else {
-            return Flow::Continue;
-        };
-        if server::begin_capture_attempt(host, player, target, ball_kind) {
+        if server::on_projectile_impact(
+            host,
+            event.dimension,
+            event.projectile,
+            event.kind,
+            event.owner,
+            event.entity,
+            event.at,
+        ) {
+            // Discard projectile so cancelling impact neither hurts the mob nor flies through it.
+            if let Some(proj) = host.entity(event.projectile) {
+                let _ = proj.discard(host);
+            }
             return Flow::Cancel;
         }
         Flow::Continue
@@ -507,5 +510,22 @@ mod tests {
         let back = ServerConfig::parse_toml(&cfg.to_toml());
         assert!((back.xp_multiplier - 2.5).abs() < 1e-4);
         assert!(!back.allow_hostile_capture);
+    }
+
+    #[test]
+    fn capture_ball_mapping_and_custom_body_envelope() {
+        use crate::server::{ball_kind_of_thrown, custom_body_hit};
+        assert_eq!(ball_kind_of_thrown("poke_beasts:thrown_capture_ball"), Some(0));
+        assert_eq!(ball_kind_of_thrown("poke_beasts:thrown_great_ball"), Some(1));
+        assert_eq!(ball_kind_of_thrown("poke_beasts:thrown_master_ball"), Some(2));
+        assert_eq!(ball_kind_of_thrown("poke_beasts:thrown_dark_ball"), Some(3));
+        assert_eq!(ball_kind_of_thrown("minecraft:snowball"), None);
+
+        // Gorilla chest/head shot (y + 1.65) sits above wolf template hitbox (0.85) but inside custom 3D body.
+        assert!(custom_body_hit([10.4, 65.65, 20.3], [10.0, 64.0, 20.0], "poke_beasts:gorilla"));
+        assert!(custom_body_hit([10.0, 66.8, 20.0], [10.0, 64.0, 20.0], "poke_beasts:giraffe"));
+        // Clear misses do not match.
+        assert!(!custom_body_hit([13.0, 65.0, 20.0], [10.0, 64.0, 20.0], "poke_beasts:gorilla"));
+        assert!(!custom_body_hit([10.0, 67.5, 20.0], [10.0, 64.0, 20.0], "poke_beasts:gorilla"));
     }
 }
