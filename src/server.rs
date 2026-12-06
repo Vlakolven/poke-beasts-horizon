@@ -1091,11 +1091,11 @@ pub fn deploy_or_recall(host: &mut dyn ServerHost, player: PlayerRef, slot: usiz
     let dir = look_direction(rot[0], 0.0);
     let spawn_pos = [p_pos[0] + dir[0] * 2.2, p_pos[1] + 0.25, p_pos[2] + dir[2] * 2.2];
 
-    let Some(ekey) = host.entity_type_key(&beast.kind) else {
+    if !host.entity_type_exists(&beast.kind) {
         let _ = player.action_bar(host, Text::literal("§cEspecie no disponible en este mundo."));
         return None;
-    };
-    let Some(spawned) = level.spawn_mob(host, ekey, spawn_pos, SpawnReason::Command) else {
+    }
+    let Some(spawned) = level.spawn_mob(host, &beast.kind, spawn_pos, SpawnReason::Command) else {
         return None;
     };
 
@@ -1288,7 +1288,7 @@ fn trigger_special_ability(host: &mut dyn ServerHost, player: PlayerRef, slot: u
                 }
             }
             let _ = level.send_particles(host, &ParticleOptions::simple(keys.p_heart), None, [b_pos[0], b_pos[1] + 1.0, b_pos[2]], [2.2, 0.8, 2.2], 0.08, 30);
-            let _ = level.play_sound(host, "minecraft:block.beacon.power_select", SoundSource::Players, 0.9, 1.4);
+            let _ = level.play_sound(host, "minecraft:block.beacon.power_select", b_pos, SoundSource::Players, 0.9, 1.4);
         }
         SpecialAbility::AegisShell => {
             if let Some(res) = keys.e_resistance {
@@ -1297,7 +1297,7 @@ fn trigger_special_ability(host: &mut dyn ServerHost, player: PlayerRef, slot: u
                 let _ = beast_liv.add_effect(host, &eff);
             }
             let _ = level.send_particles(host, &ParticleOptions::simple(keys.p_end_rod), None, [b_pos[0], b_pos[1] + 1.0, b_pos[2]], [1.5, 1.0, 1.5], 0.1, 28);
-            let _ = level.play_sound(host, "minecraft:item.shield.block", SoundSource::Players, 1.0, 1.1);
+            let _ = level.play_sound(host, "minecraft:item.shield.block", b_pos, SoundSource::Players, 1.0, 1.1);
         }
         SpecialAbility::RoyalRoar => {
             if let Some(str_eff) = keys.e_strength {
@@ -1316,7 +1316,7 @@ fn trigger_special_ability(host: &mut dyn ServerHost, player: PlayerRef, slot: u
                 }
             }
             let _ = level.send_particles(host, &ParticleOptions::simple(keys.p_cloud), None, [b_pos[0], b_pos[1] + 1.0, b_pos[2]], [2.5, 0.8, 2.5], 0.15, 32);
-            let _ = level.play_sound(host, "minecraft:entity.ravager.roar", SoundSource::Players, 0.9, 1.2);
+            let _ = level.play_sound(host, "minecraft:entity.ravager.roar", b_pos, SoundSource::Players, 0.9, 1.2);
         }
         _ => {
             let (particle, sound, debuff) = match ability {
@@ -1331,7 +1331,7 @@ fn trigger_special_ability(host: &mut dyn ServerHost, player: PlayerRef, slot: u
                 SpecialAbility::StormBolt => (keys.p_end_rod, "minecraft:entity.lightning_bolt.thunder", keys.e_slowness),
                 _ => (keys.p_crit, "minecraft:entity.player.attack.strong", None),
             };
-            let _ = level.play_sound(host, sound, SoundSource::Players, 0.95, 1.15);
+            let _ = level.play_sound(host, sound, b_pos, SoundSource::Players, 0.95, 1.15);
             let _ = level.send_particles(host, &ParticleOptions::simple(particle), None, [b_pos[0], b_pos[1] + 1.0, b_pos[2]], [2.8, 1.0, 2.8], 0.14, 34);
 
             let mut any_super = false;
@@ -1649,17 +1649,20 @@ fn process_healing_machines(host: &mut dyn ServerHost) {
             let (party_snap, deployed_ents) = {
                 let mut st = state().lock().unwrap();
                 st.healing_sessions.remove(&uuid);
-                let party = st.parties.entry(uuid).or_default();
-                for b in party.iter_mut() {
-                    b.hp = b.max_hp;
-                }
+                let party_clone = {
+                    let party = st.parties.entry(uuid).or_default();
+                    for b in party.iter_mut() {
+                        b.hp = b.max_hp;
+                    }
+                    party.clone()
+                };
                 let ents: Vec<EntityRef> = st
                     .active
                     .values()
                     .filter(|a| a.owner == uuid)
                     .map(|a| a.entity)
                     .collect();
-                (party.clone(), ents)
+                (party_clone, ents)
             };
             for ent in deployed_ents {
                 let liv = LivingRef::new(ent);
@@ -2526,7 +2529,9 @@ pub fn on_custom_spawner_tick(host: &mut dyn ServerHost, dimension: &str, spawn_
         let biome = plvl.biome_at(host, [sx, sy, sz]).unwrap_or_default();
         let species_id = pick_biome_custom_creature(dimension, &biome, is_night, spawn_enemies, roll);
         let Some(sid) = species_id else { continue };
-        let Some(ekey) = host.entity_type_key(sid) else { continue };
+        if !host.entity_type_exists(sid) {
+            continue;
+        }
 
         let mut spawn_y = None;
         for dy in -6..=8 {
@@ -2548,7 +2553,7 @@ pub fn on_custom_spawner_tick(host: &mut dyn ServerHost, dimension: &str, spawn_
         if let Some(y) = spawn_y {
             let _ = plvl.spawn_mob(
                 host,
-                ekey,
+                sid,
                 [f64::from(sx) + 0.5, y, f64::from(sz) + 0.5],
                 SpawnReason::Natural,
             );
@@ -2835,7 +2840,7 @@ pub fn on_level_tick_post(host: &mut dyn ServerHost, level: LevelRef) {
                     0.12,
                     9,
                 );
-                let _ = b_lvl.play_sound(host, "minecraft:entity.player.attack.strong", SoundSource::Neutral, 0.7, 1.15);
+                let _ = b_lvl.play_sound(host, "minecraft:entity.player.attack.strong", t_pos, SoundSource::Neutral, 0.7, 1.15);
                 act.attack_cd = 4;
 
                 // XP award on kill (+ Co-op shared XP to nearby allied players!)
@@ -2869,7 +2874,7 @@ pub fn on_level_tick_post(host: &mut dyn ServerHost, level: LevelRef) {
             if let Some(op) = owner_ent.position(host) {
                 let d2 = dist_sq(b_pos, op);
                 if d2 > 625.0 {
-                    let _ = act.entity.teleport_to(host, [op[0] + 1.5, op[1] + 0.2, op[2] + 1.5], 0.0, 0.0);
+                    let _ = act.entity.teleport_to(host, [op[0] + 1.5, op[1] + 0.2, op[2] + 1.5], None);
                 } else if d2 > 14.0 {
                     let _ = mob.move_to(host, op, 1.25 * f64::from(buffs.speed_mult));
                 }
@@ -3149,7 +3154,7 @@ fn unleash_wild_monster_ability(
         0.12,
         24,
     );
-    let _ = level.play_sound(host, sound, SoundSource::Hostile, 0.85, 1.0);
+    let _ = level.play_sound(host, sound, mpos, SoundSource::Hostile, 0.85, 1.0);
 
     // Hit the beast (and knock back slightly)
     let _ = beast.hurt(host, "minecraft:mob_attack", dmg, Some(mob), Some(mob));

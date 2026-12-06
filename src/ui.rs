@@ -208,7 +208,7 @@ pub fn on_client_tick(host: &mut dyn ClientHost) {
     let mut open_main = false;
     let mut open_heal = false;
     let mut close_now = false;
-    let mut riding = false;
+    let riding;
 
     {
         let mut cs = state().lock().unwrap();
