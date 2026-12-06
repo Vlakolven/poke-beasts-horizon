@@ -30,6 +30,7 @@ jobs:
         with:
           path: ~/.cargo/bin/cargo-horizon-mod
           key: cargo-horizon-mod-${{ env.HORIZON_SDK_COMMIT }}
+          save-always: true
 
       - name: Build cargo-horizon-mod from official dl.playhorizon.dev source
         if: steps.cache-tool.outputs.cache-hit != 'true'

@@ -10,7 +10,7 @@ use mod_api::{
     ClientHost, ClientTickPostEvent, ConfigPath, Corner, EntityInteractEvent, EntityRef, Flow,
     GuiEntity, GuiEntityLook, GuiEntityView, Hand, Hooks, Host, HostSide, IPayloadContext,
     IPayloadHandler, InteractionResult, ItemKey, ItemStack, KeyConflictContext, KeyRegistration,
-    LevelRef, LevelTickPostEvent, LivingDeathEvent, LivingRef, MobRef, ParticleKey,
+    LevelTickPostEvent, LivingDeathEvent, LivingRef, MobRef, ParticleKey,
     ParticleOptions, PayloadBytes, PayloadHandleError, PayloadId, PlayerLoggedInEvent, PlayerRef,
     Registrar, RegistrationContext, RenderGuiPostEvent, RightClickItemEvent,
     ScreenKeyPressedPreEvent, ScreenMouseButtonPressedPreEvent, ScreenRenderPostEvent, ServerHost,
@@ -663,7 +663,8 @@ fn deploy_or_recall(host: &mut dyn ServerHost, player: PlayerRef, slot: usize) {
         Some(Text::literal(format!("{} Nv.{}", beast.name, beast.level))),
     );
     let _ = spawned.set_custom_name_visible(host, true);
-    let _ = living.set_health(host, beast.hp.clamp(1.0, living.max_health(host).unwrap_or(20.0)));
+    let max_hp = living.max_health(host).unwrap_or(20.0);
+    let _ = living.set_health(host, beast.hp.clamp(1.0, max_hp));
 
     let _ = level.send_particles(
         host,
@@ -790,13 +791,16 @@ impl IPayloadHandler for C2SHandler {
                     let order = BeastOrder::from_u8(ord);
                     let snap = {
                         let mut st = server_state().lock().unwrap();
-                        let party = st
-                            .parties
-                            .entry(uuid)
-                            .or_insert_with(|| load_party_disk(host, uuid));
-                        if let Some(b) = party.get_mut(usize::from(slot)) {
-                            b.order = order;
-                        }
+                        let snap = {
+                            let party = st
+                                .parties
+                                .entry(uuid)
+                                .or_insert_with(|| load_party_disk(host, uuid));
+                            if let Some(b) = party.get_mut(usize::from(slot)) {
+                                b.order = order;
+                            }
+                            party.clone()
+                        };
                         if order == BeastOrder::Stay {
                             for act in st.active.values_mut() {
                                 if act.owner == uuid && act.slot == usize::from(slot) {
@@ -804,7 +808,7 @@ impl IPayloadHandler for C2SHandler {
                                 }
                             }
                         }
-                        party.clone()
+                        snap
                     };
                     save_party_disk(host, uuid, &snap);
                     let _ = player.action_bar(
@@ -1083,8 +1087,23 @@ impl Hooks for PokeBeasts {
         if !is_ball {
             return None;
         }
-        let player = host.acting_player()?;
         let target = host.entity(event.entity as u32)?;
+        let t_pos = target.position(host)?;
+        let player = host
+            .players()
+            .server_players()
+            .into_iter()
+            .filter(|p| {
+                p.inventory_slots(host)
+                    .is_some_and(|slots| slots.iter().any(|(_, s)| s.item() == item))
+            })
+            .filter_map(|p| {
+                let p_pos = p.entity().position(host)?;
+                let d2 = dist_sq(p_pos, t_pos);
+                (d2 <= 64.0).then_some((d2, p))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, p)| p)?;
         if try_capture_entity(host, player, target, item, item != keys.capture_ball) {
             Some(InteractionResult::SuccessServer)
         } else {
@@ -1381,9 +1400,7 @@ impl Hooks for PokeBeasts {
                 let d2 = dist_sq(b_pos, t_pos);
                 let _ = mob.look_at(host, [t_pos[0], t_pos[1] + 0.8, t_pos[2]]);
                 let _ = mob.move_to(host, t_pos, 1.38);
-                if let Some(tuuid) = tgt.uuid(host) {
-                    let _ = mob.set_target(host, Some(tuuid));
-                }
+                let _ = mob.set_target(host, Some(LivingRef::new(tgt)));
                 if d2 <= 7.8 && act.attack_cd == 0 {
                     let _ = tgt.hurt(host, "minecraft:mob_attack", atk, Some(act.entity), owner_ent);
                     let _ = level.send_particles(
