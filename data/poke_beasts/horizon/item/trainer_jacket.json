@@ -3,7 +3,6 @@
   "max_stack_size": 1,
   "rarity": "uncommon",
   "components": {
-    "minecraft:dyed_color": 2518244,
     "minecraft:max_damage": 480
   }
 }

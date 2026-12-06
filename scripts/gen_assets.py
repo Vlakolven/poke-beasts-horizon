@@ -612,30 +612,30 @@ def build_items_and_recipes():
             "max_stack_size": 1,
             "rarity": "epic",
         },
-        # Trainer Elite Clothing Set (dyed leather armor templates -> renders cleanly on players!)
+        # Trainer Elite Clothing Set (leather armor templates -> light trainer gear + beast buffs!)
         "trainer_cap": {
             "template": "minecraft:leather_helmet",
             "max_stack_size": 1,
             "rarity": "uncommon",
-            "components": {"minecraft:dyed_color": 14429242, "minecraft:max_damage": 380},
+            "components": {"minecraft:max_damage": 380},
         },
         "trainer_jacket": {
             "template": "minecraft:leather_chestplate",
             "max_stack_size": 1,
             "rarity": "uncommon",
-            "components": {"minecraft:dyed_color": 2518244, "minecraft:max_damage": 480},
+            "components": {"minecraft:max_damage": 480},
         },
         "trainer_pants": {
             "template": "minecraft:leather_leggings",
             "max_stack_size": 1,
             "rarity": "uncommon",
-            "components": {"minecraft:dyed_color": 2765898, "minecraft:max_damage": 440},
+            "components": {"minecraft:max_damage": 440},
         },
         "trainer_boots": {
             "template": "minecraft:leather_boots",
             "max_stack_size": 1,
             "rarity": "uncommon",
-            "components": {"minecraft:dyed_color": 14561340, "minecraft:max_damage": 360},
+            "components": {"minecraft:max_damage": 360},
         },
         # Alpha Champion Armor Set (diamond/netherite armor templates -> endgame defense + huge beast buffs!)
         "alpha_crown": {
