@@ -2978,11 +2978,12 @@ pub fn on_level_tick_post(host: &mut dyn ServerHost, level: LevelRef) {
                         } else {
                             1
                         };
+                        let next_ab = now + 140 + (next_rand(&mut st) % 100);
                         st.wild_mobs.insert(
                             eid,
                             WildMobMeta {
                                 level: target_lv,
-                                next_ability_tick: now + 140 + (next_rand(&mut st) % 100),
+                                next_ability_tick: next_ab,
                                 alert_text: String::new(),
                                 alert_until: 0,
                                 marked_until: 0,
