@@ -1,0 +1,377 @@
+{
+  "mob.giraffe.ambient": {
+    "sounds": [
+      "poke_beasts:mob/giraffe_ambient"
+    ]
+  },
+  "mob.giraffe.hurt": {
+    "sounds": [
+      "poke_beasts:mob/giraffe_hurt"
+    ]
+  },
+  "mob.giraffe.death": {
+    "sounds": [
+      "poke_beasts:mob/giraffe_death"
+    ]
+  },
+  "mob.forest_bear.ambient": {
+    "sounds": [
+      "poke_beasts:mob/forest_bear_ambient"
+    ]
+  },
+  "mob.forest_bear.hurt": {
+    "sounds": [
+      "poke_beasts:mob/forest_bear_hurt"
+    ]
+  },
+  "mob.forest_bear.death": {
+    "sounds": [
+      "poke_beasts:mob/forest_bear_death"
+    ]
+  },
+  "mob.lion.ambient": {
+    "sounds": [
+      "poke_beasts:mob/lion_ambient"
+    ]
+  },
+  "mob.lion.hurt": {
+    "sounds": [
+      "poke_beasts:mob/lion_hurt"
+    ]
+  },
+  "mob.lion.death": {
+    "sounds": [
+      "poke_beasts:mob/lion_death"
+    ]
+  },
+  "mob.tiger.ambient": {
+    "sounds": [
+      "poke_beasts:mob/tiger_ambient"
+    ]
+  },
+  "mob.tiger.hurt": {
+    "sounds": [
+      "poke_beasts:mob/tiger_hurt"
+    ]
+  },
+  "mob.tiger.death": {
+    "sounds": [
+      "poke_beasts:mob/tiger_death"
+    ]
+  },
+  "mob.crocodile.ambient": {
+    "sounds": [
+      "poke_beasts:mob/crocodile_ambient"
+    ]
+  },
+  "mob.crocodile.hurt": {
+    "sounds": [
+      "poke_beasts:mob/crocodile_hurt"
+    ]
+  },
+  "mob.crocodile.death": {
+    "sounds": [
+      "poke_beasts:mob/crocodile_death"
+    ]
+  },
+  "mob.shark.ambient": {
+    "sounds": [
+      "poke_beasts:mob/shark_ambient"
+    ]
+  },
+  "mob.shark.hurt": {
+    "sounds": [
+      "poke_beasts:mob/shark_hurt"
+    ]
+  },
+  "mob.shark.death": {
+    "sounds": [
+      "poke_beasts:mob/shark_death"
+    ]
+  },
+  "mob.eagle.ambient": {
+    "sounds": [
+      "poke_beasts:mob/eagle_ambient"
+    ]
+  },
+  "mob.eagle.hurt": {
+    "sounds": [
+      "poke_beasts:mob/eagle_hurt"
+    ]
+  },
+  "mob.eagle.death": {
+    "sounds": [
+      "poke_beasts:mob/eagle_death"
+    ]
+  },
+  "mob.capybara.ambient": {
+    "sounds": [
+      "poke_beasts:mob/capybara_ambient"
+    ]
+  },
+  "mob.capybara.hurt": {
+    "sounds": [
+      "poke_beasts:mob/capybara_hurt"
+    ]
+  },
+  "mob.capybara.death": {
+    "sounds": [
+      "poke_beasts:mob/capybara_death"
+    ]
+  },
+  "mob.elephant.ambient": {
+    "sounds": [
+      "poke_beasts:mob/elephant_ambient"
+    ]
+  },
+  "mob.elephant.hurt": {
+    "sounds": [
+      "poke_beasts:mob/elephant_hurt"
+    ]
+  },
+  "mob.elephant.death": {
+    "sounds": [
+      "poke_beasts:mob/elephant_death"
+    ]
+  },
+  "mob.penguin.ambient": {
+    "sounds": [
+      "poke_beasts:mob/penguin_ambient"
+    ]
+  },
+  "mob.penguin.hurt": {
+    "sounds": [
+      "poke_beasts:mob/penguin_hurt"
+    ]
+  },
+  "mob.penguin.death": {
+    "sounds": [
+      "poke_beasts:mob/penguin_death"
+    ]
+  },
+  "mob.gorilla.ambient": {
+    "sounds": [
+      "poke_beasts:mob/gorilla_ambient"
+    ]
+  },
+  "mob.gorilla.hurt": {
+    "sounds": [
+      "poke_beasts:mob/gorilla_hurt"
+    ]
+  },
+  "mob.gorilla.death": {
+    "sounds": [
+      "poke_beasts:mob/gorilla_death"
+    ]
+  },
+  "mob.rhino.ambient": {
+    "sounds": [
+      "poke_beasts:mob/rhino_ambient"
+    ]
+  },
+  "mob.rhino.hurt": {
+    "sounds": [
+      "poke_beasts:mob/rhino_hurt"
+    ]
+  },
+  "mob.rhino.death": {
+    "sounds": [
+      "poke_beasts:mob/rhino_death"
+    ]
+  },
+  "mob.orca.ambient": {
+    "sounds": [
+      "poke_beasts:mob/orca_ambient"
+    ]
+  },
+  "mob.orca.hurt": {
+    "sounds": [
+      "poke_beasts:mob/orca_hurt"
+    ]
+  },
+  "mob.orca.death": {
+    "sounds": [
+      "poke_beasts:mob/orca_death"
+    ]
+  },
+  "mob.arctic_fox.ambient": {
+    "sounds": [
+      "poke_beasts:mob/arctic_fox_ambient"
+    ]
+  },
+  "mob.arctic_fox.hurt": {
+    "sounds": [
+      "poke_beasts:mob/arctic_fox_hurt"
+    ]
+  },
+  "mob.arctic_fox.death": {
+    "sounds": [
+      "poke_beasts:mob/arctic_fox_death"
+    ]
+  },
+  "mob.phoenix.ambient": {
+    "sounds": [
+      "poke_beasts:mob/phoenix_ambient"
+    ]
+  },
+  "mob.phoenix.hurt": {
+    "sounds": [
+      "poke_beasts:mob/phoenix_hurt"
+    ]
+  },
+  "mob.phoenix.death": {
+    "sounds": [
+      "poke_beasts:mob/phoenix_death"
+    ]
+  },
+  "mob.shadow_stalker.ambient": {
+    "sounds": [
+      "poke_beasts:mob/shadow_stalker_ambient"
+    ]
+  },
+  "mob.shadow_stalker.hurt": {
+    "sounds": [
+      "poke_beasts:mob/shadow_stalker_hurt"
+    ]
+  },
+  "mob.shadow_stalker.death": {
+    "sounds": [
+      "poke_beasts:mob/shadow_stalker_death"
+    ]
+  },
+  "mob.magma_drake.ambient": {
+    "sounds": [
+      "poke_beasts:mob/magma_drake_ambient"
+    ]
+  },
+  "mob.magma_drake.hurt": {
+    "sounds": [
+      "poke_beasts:mob/magma_drake_hurt"
+    ]
+  },
+  "mob.magma_drake.death": {
+    "sounds": [
+      "poke_beasts:mob/magma_drake_death"
+    ]
+  },
+  "mob.frost_golem.ambient": {
+    "sounds": [
+      "poke_beasts:mob/frost_golem_ambient"
+    ]
+  },
+  "mob.frost_golem.hurt": {
+    "sounds": [
+      "poke_beasts:mob/frost_golem_hurt"
+    ]
+  },
+  "mob.frost_golem.death": {
+    "sounds": [
+      "poke_beasts:mob/frost_golem_death"
+    ]
+  },
+  "mob.storm_griffin.ambient": {
+    "sounds": [
+      "poke_beasts:mob/storm_griffin_ambient"
+    ]
+  },
+  "mob.storm_griffin.hurt": {
+    "sounds": [
+      "poke_beasts:mob/storm_griffin_hurt"
+    ]
+  },
+  "mob.storm_griffin.death": {
+    "sounds": [
+      "poke_beasts:mob/storm_griffin_death"
+    ]
+  },
+  "mob.crystal_dragon.ambient": {
+    "sounds": [
+      "poke_beasts:mob/crystal_dragon_ambient"
+    ]
+  },
+  "mob.crystal_dragon.hurt": {
+    "sounds": [
+      "poke_beasts:mob/crystal_dragon_hurt"
+    ]
+  },
+  "mob.crystal_dragon.death": {
+    "sounds": [
+      "poke_beasts:mob/crystal_dragon_death"
+    ]
+  },
+  "ui.hover": {
+    "sounds": [
+      "poke_beasts:ui/hover"
+    ]
+  },
+  "ui.click": {
+    "sounds": [
+      "poke_beasts:ui/click"
+    ]
+  },
+  "ui.tab": {
+    "sounds": [
+      "poke_beasts:ui/tab"
+    ]
+  },
+  "ui.open": {
+    "sounds": [
+      "poke_beasts:ui/open"
+    ]
+  },
+  "ui.close": {
+    "sounds": [
+      "poke_beasts:ui/close"
+    ]
+  },
+  "fx.smash_deploy": {
+    "sounds": [
+      "poke_beasts:fx/smash_deploy"
+    ]
+  },
+  "fx.smash_vs": {
+    "sounds": [
+      "poke_beasts:fx/smash_vs"
+    ]
+  },
+  "fx.smash_ko": {
+    "sounds": [
+      "poke_beasts:fx/smash_ko"
+    ]
+  },
+  "fx.capture_shake": {
+    "sounds": [
+      "poke_beasts:fx/capture_shake"
+    ]
+  },
+  "fx.capture_success": {
+    "sounds": [
+      "poke_beasts:fx/capture_success"
+    ]
+  },
+  "fx.capture_pc": {
+    "sounds": [
+      "poke_beasts:fx/capture_pc"
+    ]
+  },
+  "fx.super_effective": {
+    "sounds": [
+      "poke_beasts:fx/super_effective"
+    ]
+  },
+  "fx.not_effective": {
+    "sounds": [
+      "poke_beasts:fx/not_effective"
+    ]
+  },
+  "fx.boss_appear": {
+    "sounds": [
+      "poke_beasts:fx/boss_appear"
+    ]
+  },
+  "fx.nightfall_scared": {
+    "sounds": [
+      "poke_beasts:fx/nightfall_scared"
+    ]
+  }
+}

@@ -1,6 +1,6 @@
 id = "poke_beasts"
 name = "PokeBeasts"
-version = "2.0.1"
+version = "3.0.0"
 description = "Atrapa animales y monstruos (75+ especies, 14 criaturas 3D nuevas), móntalos y vuela, lucha contra jefes escalados con habilidades, cinemática nocturna, Máquina de Curación, armas, ropa de entrenador e interfaz 3D PokeTech."
 authors = ["Manu & Partner"]
 license = "MIT"

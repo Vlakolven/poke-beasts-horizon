@@ -11,8 +11,8 @@
     0.0
   ],
   "sounds": {
-    "ambient": "minecraft:entity.sniffer.idle",
-    "hurt": "minecraft:entity.turtle.hurt",
-    "death": "minecraft:entity.turtle.death"
+    "ambient": "poke_beasts:mob.crocodile.ambient",
+    "hurt": "poke_beasts:mob.crocodile.hurt",
+    "death": "poke_beasts:mob.crocodile.death"
   }
 }

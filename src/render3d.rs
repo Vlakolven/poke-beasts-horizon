@@ -1,5 +1,6 @@
-//! Custom animated 3D voxel renderers for all 14 brand-new PokeBeasts animals & monsters.
-//! Works automatically BOTH in the 3D world AND inside the 3D PokeTech GUI (`DrawContext::entity`)!
+//! Custom animated 3D voxel renderers for all 20 brand-new PokeBeasts animals & monsters.
+//! Works automatically BOTH in the 3D world AND inside the 3D Smash Ultimate GUI (`DrawContext::entity`)!
+//! Includes Shiny golden shimmer & Wild Alpha Boss aura tinting, dynamic wing beats, and swimming tail motion.
 
 use std::sync::Arc;
 
@@ -19,10 +20,16 @@ enum CreatureShape {
     Capybara,
     Elephant,
     Penguin,
+    Gorilla,
+    Rhino,
+    Orca,
+    ArcticFox,
+    Phoenix,
     ShadowStalker,
     MagmaDrake,
     FrostGolem,
     StormGriffin,
+    CrystalDragon,
 }
 
 struct CreatureRenderer {
@@ -41,10 +48,16 @@ pub fn register_all(renderers: &mut dyn EntityRenderers) {
         ("poke_beasts:capybara", CreatureShape::Capybara),
         ("poke_beasts:elephant", CreatureShape::Elephant),
         ("poke_beasts:penguin", CreatureShape::Penguin),
+        ("poke_beasts:gorilla", CreatureShape::Gorilla),
+        ("poke_beasts:rhino", CreatureShape::Rhino),
+        ("poke_beasts:orca", CreatureShape::Orca),
+        ("poke_beasts:arctic_fox", CreatureShape::ArcticFox),
+        ("poke_beasts:phoenix", CreatureShape::Phoenix),
         ("poke_beasts:shadow_stalker", CreatureShape::ShadowStalker),
         ("poke_beasts:magma_drake", CreatureShape::MagmaDrake),
         ("poke_beasts:frost_golem", CreatureShape::FrostGolem),
         ("poke_beasts:storm_griffin", CreatureShape::StormGriffin),
+        ("poke_beasts:crystal_dragon", CreatureShape::CrystalDragon),
     ];
     for &(id, shape) in entries {
         renderers.register(id.to_owned(), Arc::new(CreatureRenderer { shape }));
@@ -129,12 +142,19 @@ impl EntityRenderer for CreatureRenderer {
             draw.scale([s, s, s]);
         }
 
-        let tint = if liv.has_red_overlay { 0xFF6666 } else { 0xFFFFFF };
+        let base_tint = if liv.has_red_overlay {
+            0xFF6666
+        } else {
+            crate::ui::entity_tint_override(entity.id).unwrap_or(0xFFFFFF)
+        };
+        let tint = base_tint;
         let leg_swing = (liv.walk_animation_pos * 0.6662).cos() * 38.0 * liv.walk_animation_speed;
         let head_yaw = -liv.y_rot.clamp(-60.0, 60.0);
         let head_pitch = liv.x_rot.clamp(-45.0, 45.0);
         let age = entity.age;
         let idle_bob = (age * 0.08).sin() * 0.4;
+        // Dynamic faster wing beat when flying/moving!
+        let wing_speed = 0.36 + liv.walk_animation_speed * 0.24;
 
         match self.shape {
             CreatureShape::Giraffe => {
@@ -274,7 +294,7 @@ impl EntityRenderer for CreatureRenderer {
                 let fea = "poke_beasts:block/mob_eagle_feathers";
                 let face = "poke_beasts:block/mob_eagle_face";
                 let ivory = "poke_beasts:block/mob_ivory";
-                let flap = (age * 0.42).sin() * 40.0;
+                let flap = (age * (wing_speed + 0.08)).sin() * 44.0;
                 // Talons
                 draw_box(draw, [-3.5, 0.0, -1.5], [-1.5, 6.0, 1.5], ivory, tint);
                 draw_box(draw, [1.5, 0.0, -1.5], [3.5, 6.0, 1.5], ivory, tint);
@@ -359,6 +379,123 @@ impl EntityRenderer for CreatureRenderer {
                 draw.pop();
             }
 
+            CreatureShape::Gorilla => {
+                let fur = "poke_beasts:block/mob_gorilla_fur";
+                let back = "poke_beasts:block/mob_gorilla_silver";
+                let face = "poke_beasts:block/mob_gorilla_face";
+                // Muscular legs
+                draw_swing_limb(draw, [-5.0, 9.0, 5.0], leg_swing, [1.0, 0.0, 0.0], [-7.5, 0.0, 2.5], [-2.5, 9.0, 7.5], fur, tint);
+                draw_swing_limb(draw, [5.0, 9.0, 5.0], -leg_swing, [1.0, 0.0, 0.0], [2.5, 0.0, 2.5], [7.5, 9.0, 7.5], fur, tint);
+                // Broad silverback chest & torso
+                draw_box(draw, [-8.5, 7.5, -6.0], [8.5, 22.5, 8.0], fur, tint);
+                draw_box(draw, [-7.5, 14.0, 1.0], [7.5, 23.0, 8.5], back, tint);
+                // Massive knuckle-walking arms
+                let arm_beat = if liv.walk_animation_speed < 0.05 { (age * 0.22).sin().abs() * 14.0 } else { 0.0 };
+                draw_swing_limb(draw, [-10.0, 20.0, -3.5], -leg_swing * 0.9 - arm_beat, [1.0, 0.0, 0.0], [-13.5, 0.0, -7.0], [-7.5, 21.0, -1.0], fur, tint);
+                draw_swing_limb(draw, [10.0, 20.0, -3.5], leg_swing * 0.9 - arm_beat, [1.0, 0.0, 0.0], [7.5, 0.0, -7.0], [13.5, 21.0, -1.0], fur, tint);
+                // Iconic domed gorilla head + brow ridge
+                draw.push();
+                draw.rotate_about([0.0, 1.0, 0.0], head_yaw, [0.0, 22.0 / 16.0, -4.0 / 16.0]);
+                draw_head_box(draw, [-5.0, 21.0, -10.5], [5.0, 30.0, -1.5], fur, face, tint);
+                draw_box(draw, [-3.5, 29.5, -8.5], [3.5, 32.5, -2.5], fur, tint);
+                draw.pop();
+            }
+
+            CreatureShape::Rhino => {
+                let hide = "poke_beasts:block/mob_rhino_hide";
+                let face = "poke_beasts:block/mob_rhino_face";
+                let horn = "poke_beasts:block/mob_ivory";
+                // Thick armored legs
+                draw_swing_limb(draw, [-6.0, 10.0, -8.0], leg_swing * 0.85, [1.0, 0.0, 0.0], [-8.8, 0.0, -10.8], [-3.2, 10.0, -5.2], hide, tint);
+                draw_swing_limb(draw, [6.0, 10.0, -8.0], -leg_swing * 0.85, [1.0, 0.0, 0.0], [3.2, 0.0, -10.8], [8.8, 10.0, -5.2], hide, tint);
+                draw_swing_limb(draw, [-6.0, 10.0, 8.5], -leg_swing * 0.85, [1.0, 0.0, 0.0], [-8.8, 0.0, 5.7], [-3.2, 10.0, 11.3], hide, tint);
+                draw_swing_limb(draw, [6.0, 10.0, 8.5], leg_swing * 0.85, [1.0, 0.0, 0.0], [3.2, 0.0, 5.7], [8.8, 10.0, 11.3], hide, tint);
+                // Heavy armored plates & barrel torso
+                draw_box(draw, [-9.0, 9.0, -12.0], [9.0, 24.5, 12.5], hide, tint);
+                draw_box(draw, [-9.6, 12.0, -9.5], [9.6, 25.5, -2.5], hide, tint);
+                draw_box(draw, [-9.4, 12.0, 2.0], [9.4, 24.8, 9.5], hide, tint);
+                // Charging head + twin curved ivory horns!
+                draw.push();
+                draw.rotate_about([0.0, 1.0, 0.0], head_yaw * 0.55, [0.0, 18.0 / 16.0, -12.0 / 16.0]);
+                draw_head_box(draw, [-6.0, 12.0, -23.0], [6.0, 23.0, -11.5], hide, face, tint);
+                draw_box(draw, [-4.5, 12.5, -28.0], [4.5, 18.5, -22.5], hide, tint);
+                // Main front horn + secondary horn
+                draw_box(draw, [-1.8, 18.5, -28.5], [1.8, 28.5, -25.0], horn, tint);
+                draw_box(draw, [-1.4, 19.0, -24.0], [1.4, 24.0, -21.5], horn, tint);
+                // Pointed ears
+                draw_box(draw, [-6.5, 22.5, -14.5], [-4.2, 26.5, -12.5], hide, tint);
+                draw_box(draw, [4.2, 22.5, -14.5], [6.5, 26.5, -12.5], hide, tint);
+                draw.pop();
+            }
+
+            CreatureShape::Orca => {
+                let skin = "poke_beasts:block/mob_orca_skin";
+                let face = "poke_beasts:block/mob_orca_face";
+                let swim = (age * 0.22).sin() * 14.0;
+                // Sleek killer whale torso
+                draw_box(draw, [-7.5, 4.0 + idle_bob, -15.0], [7.5, 16.5 + idle_bob, 11.0], skin, tint);
+                draw_head_box(draw, [-6.2, 5.0 + idle_bob, -25.0], [6.2, 15.0 + idle_bob, -14.5], skin, face, tint);
+                // Towering black dorsal fin!
+                draw_box(draw, [-1.4, 16.5 + idle_bob, -4.0], [1.4, 30.0 + idle_bob, 4.0], skin, tint);
+                // Broad paddle pectoral fins
+                draw_box(draw, [-18.0, 5.5 + idle_bob, -7.5], [-7.5, 7.8 + idle_bob, 2.5], skin, tint);
+                draw_box(draw, [7.5, 5.5 + idle_bob, -7.5], [18.0, 7.8 + idle_bob, 2.5], skin, tint);
+                // Horizontal whale fluke tail (pitches up & down!)
+                draw_swing_limb(draw, [0.0, 10.0 + idle_bob, 11.0], swim, [1.0, 0.0, 0.0], [-4.5, 6.5 + idle_bob, 11.0], [4.5, 13.5 + idle_bob, 24.0], skin, tint);
+                draw_swing_limb(draw, [0.0, 10.0 + idle_bob, 11.0], swim * 1.35, [1.0, 0.0, 0.0], [-14.0, 8.8 + idle_bob, 23.0], [14.0, 11.2 + idle_bob, 30.0], skin, tint);
+            }
+
+            CreatureShape::ArcticFox => {
+                let fur = "poke_beasts:block/mob_arctic_fox_fur";
+                let face = "poke_beasts:block/mob_arctic_fox_face";
+                // Nimble snowy fox legs
+                draw_swing_limb(draw, [-3.0, 7.0, -5.5], leg_swing * 1.2, [1.0, 0.0, 0.0], [-4.2, 0.0, -6.7], [-1.8, 7.0, -4.3], fur, tint);
+                draw_swing_limb(draw, [3.0, 7.0, -5.5], -leg_swing * 1.2, [1.0, 0.0, 0.0], [1.8, 0.0, -6.7], [4.2, 7.0, -4.3], fur, tint);
+                draw_swing_limb(draw, [-3.0, 7.0, 5.5], -leg_swing * 1.2, [1.0, 0.0, 0.0], [-4.2, 0.0, 4.3], [-1.8, 7.0, 6.7], fur, tint);
+                draw_swing_limb(draw, [3.0, 7.0, 5.5], leg_swing * 1.2, [1.0, 0.0, 0.0], [1.8, 0.0, 4.3], [4.2, 7.0, 6.7], fur, tint);
+                // Fluffy white body
+                draw_box(draw, [-4.2, 6.5, -7.5], [4.2, 13.0, 7.5], fur, tint);
+                // Head + pointy ears + frosty snout
+                draw.push();
+                draw.rotate_about([0.0, 1.0, 0.0], head_yaw, [0.0, 11.0 / 16.0, -7.5 / 16.0]);
+                draw_head_box(draw, [-4.0, 8.5, -14.5], [4.0, 14.5, -7.0], fur, face, tint);
+                draw_box(draw, [-2.0, 8.8, -18.5], [2.0, 11.5, -14.5], fur, tint);
+                draw_box(draw, [-4.2, 14.5, -10.0], [-2.0, 18.0, -8.2], fur, tint);
+                draw_box(draw, [2.0, 14.5, -10.0], [4.2, 18.0, -8.2], fur, tint);
+                draw.pop();
+                // Plush swaying snow tail!
+                draw_swing_limb(draw, [0.0, 10.5, 7.5], (age * 0.20).sin() * 22.0, [0.0, 1.0, 0.0], [-2.6, 8.0, 7.5], [2.6, 13.2, 19.5], fur, tint);
+            }
+
+            CreatureShape::Phoenix => {
+                let fea = "poke_beasts:block/mob_phoenix_feathers";
+                let face = "poke_beasts:block/mob_phoenix_face";
+                let gold = "poke_beasts:block/mob_lion_fur";
+                let flap = (age * (wing_speed + 0.06)).sin() * 44.0;
+                draw.set_light(0x00F0_00F0);
+                // Talons
+                draw_box(draw, [-3.0, 0.0, -1.5], [-1.2, 6.0, 1.5], gold, tint);
+                draw_box(draw, [1.2, 0.0, -1.5], [3.0, 6.0, 1.5], gold, tint);
+                // Radiant golden-crimson body
+                draw_box(draw, [-5.2, 7.0 + idle_bob, -8.0], [5.2, 16.5 + idle_bob, 8.0], fea, tint);
+                // Crested firebird head
+                draw.push();
+                draw.rotate_about([0.0, 1.0, 0.0], head_yaw, [0.0, 17.0 / 16.0, -7.0 / 16.0]);
+                draw_head_box(draw, [-3.8, 15.0 + idle_bob, -14.0], [3.8, 22.0 + idle_bob, -6.5], fea, face, tint);
+                draw_box(draw, [-1.5, 16.0 + idle_bob, -18.0], [1.5, 19.0 + idle_bob, -14.0], gold, tint);
+                // Swept fire crest feathers
+                draw_box(draw, [-1.4, 21.5 + idle_bob, -11.5], [1.4, 27.5 + idle_bob, -7.0], gold, tint);
+                draw.pop();
+                // Massive blazing wings!
+                draw_swing_limb(draw, [-5.2, 14.5 + idle_bob, -1.5], flap, [0.0, 0.0, 1.0], [-29.0, 13.5 + idle_bob, -6.5], [-5.2, 16.0 + idle_bob, 6.5], fea, tint);
+                draw_swing_limb(draw, [5.2, 14.5 + idle_bob, -1.5], -flap, [0.0, 0.0, 1.0], [5.2, 13.5 + idle_bob, -6.5], [29.0, 16.0 + idle_bob, 6.5], fea, tint);
+                // Flowing 3-plume flame tail!
+                let tw = (age * 0.22).sin() * 14.0;
+                draw_swing_limb(draw, [0.0, 11.5 + idle_bob, 8.0], tw, [1.0, 0.0, 0.0], [-2.0, 10.0 + idle_bob, 8.0], [2.0, 12.2 + idle_bob, 28.0], gold, tint);
+                draw_swing_limb(draw, [-3.5, 11.5 + idle_bob, 8.0], -tw, [1.0, 0.0, 0.0], [-5.2, 10.2 + idle_bob, 8.0], [-2.4, 12.0 + idle_bob, 24.0], fea, tint);
+                draw_swing_limb(draw, [3.5, 11.5 + idle_bob, 8.0], -tw, [1.0, 0.0, 0.0], [2.4, 10.2 + idle_bob, 8.0], [5.2, 12.0 + idle_bob, 24.0], fea, tint);
+            }
+
             // === 4 BRAND-NEW CUSTOM 3D MONSTERS ===
             CreatureShape::ShadowStalker => {
                 let body = "poke_beasts:block/mob_shadow_body";
@@ -385,7 +522,7 @@ impl EntityRenderer for CreatureRenderer {
             CreatureShape::MagmaDrake => {
                 let sc = "poke_beasts:block/mob_magma_scales";
                 let face = "poke_beasts:block/mob_magma_face";
-                let flap = (age * 0.35).sin() * 38.0;
+                let flap = (age * wing_speed).sin() * 40.0;
                 draw.set_light(0x00F0_00F0);
                 // Legs
                 draw_swing_limb(draw, [-5.0, 9.0, -5.0], leg_swing, [1.0, 0.0, 0.0], [-7.0, 0.0, -7.0], [-3.0, 9.0, -3.0], sc, tint);
@@ -435,7 +572,7 @@ impl EntityRenderer for CreatureRenderer {
                 let fea = "poke_beasts:block/mob_storm_feathers";
                 let face = "poke_beasts:block/mob_storm_face";
                 let gold = "poke_beasts:block/mob_lion_fur";
-                let flap = (age * 0.38).sin() * 42.0;
+                let flap = (age * (wing_speed + 0.03)).sin() * 44.0;
                 // Agile beast legs
                 draw_swing_limb(draw, [-4.5, 10.0, -7.0], leg_swing, [1.0, 0.0, 0.0], [-6.5, 0.0, -9.0], [-2.5, 10.0, -5.0], gold, tint);
                 draw_swing_limb(draw, [4.5, 10.0, -7.0], -leg_swing, [1.0, 0.0, 0.0], [2.5, 0.0, -9.0], [6.5, 10.0, -5.0], gold, tint);
@@ -456,6 +593,39 @@ impl EntityRenderer for CreatureRenderer {
                 draw_swing_limb(draw, [6.0, 18.0 + idle_bob, -2.0], -flap, [0.0, 0.0, 1.0], [6.0, 17.0 + idle_bob, -6.5], [28.0, 19.5 + idle_bob, 6.5], fea, tint);
                 // Tufted lion tail
                 draw_swing_limb(draw, [0.0, 16.0 + idle_bob, 10.5], (age * 0.20).sin() * 20.0, [0.0, 1.0, 0.0], [-1.2, 13.0 + idle_bob, 10.5], [1.2, 15.5 + idle_bob, 23.0], gold, tint);
+            }
+
+            CreatureShape::CrystalDragon => {
+                let cry = "poke_beasts:block/mob_crystal_scales";
+                let face = "poke_beasts:block/mob_crystal_face";
+                let ice = "poke_beasts:block/mob_frost_crystal";
+                let flap = (age * (wing_speed + 0.02)).sin() * 42.0;
+                draw.set_light(0x00F0_00F0);
+                // Crystal dragon legs
+                draw_swing_limb(draw, [-5.5, 10.0, -6.5], leg_swing, [1.0, 0.0, 0.0], [-7.8, 0.0, -8.8], [-3.2, 10.0, -4.2], cry, tint);
+                draw_swing_limb(draw, [5.5, 10.0, -6.5], -leg_swing, [1.0, 0.0, 0.0], [3.2, 0.0, -8.8], [7.8, 10.0, -4.2], cry, tint);
+                draw_swing_limb(draw, [-5.5, 10.0, 8.0], -leg_swing, [1.0, 0.0, 0.0], [-7.8, 0.0, 5.7], [-3.2, 10.0, 10.3], cry, tint);
+                draw_swing_limb(draw, [5.5, 10.0, 8.0], leg_swing, [1.0, 0.0, 0.0], [3.2, 0.0, 5.7], [7.8, 10.0, 10.3], cry, tint);
+                // Majestic crystalline dragon body + dorsal crystal spines!
+                draw_box(draw, [-7.5, 9.0 + idle_bob, -12.0], [7.5, 21.0 + idle_bob, 12.0], cry, tint);
+                draw_box(draw, [-2.0, 21.0 + idle_bob, -9.0], [2.0, 26.5 + idle_bob, -4.0], ice, tint);
+                draw_box(draw, [-2.0, 21.0 + idle_bob, -1.0], [2.0, 27.5 + idle_bob, 4.0], ice, tint);
+                draw_box(draw, [-1.8, 21.0 + idle_bob, 6.0], [1.8, 25.0 + idle_bob, 10.0], ice, tint);
+                // Long graceful crystal neck + crowned dragon head
+                draw_box(draw, [-3.8, 19.0 + idle_bob, -18.0], [3.8, 30.0 + idle_bob, -10.0], cry, tint);
+                draw.push();
+                draw.rotate_about([0.0, 1.0, 0.0], head_yaw, [0.0, 27.0 / 16.0, -15.0 / 16.0]);
+                draw_head_box(draw, [-5.0, 24.5 + idle_bob, -26.0], [5.0, 33.5 + idle_bob, -16.0], cry, face, tint);
+                draw_box(draw, [-3.2, 25.0 + idle_bob, -32.0], [3.2, 29.5 + idle_bob, -26.0], cry, tint);
+                draw_box(draw, [-4.8, 33.5 + idle_bob, -19.5], [-2.8, 40.5 + idle_bob, -17.0], ice, tint);
+                draw_box(draw, [2.8, 33.5 + idle_bob, -19.5], [4.8, 40.5 + idle_bob, -17.0], ice, tint);
+                draw.pop();
+                // Huge luminous crystalline wings!
+                draw_swing_limb(draw, [-7.5, 19.0 + idle_bob, -2.0], flap, [0.0, 0.0, 1.0], [-34.0, 18.0 + idle_bob, -8.5], [-7.5, 20.5 + idle_bob, 8.5], ice, tint);
+                draw_swing_limb(draw, [7.5, 19.0 + idle_bob, -2.0], -flap, [0.0, 0.0, 1.0], [7.5, 18.0 + idle_bob, -8.5], [34.0, 20.5 + idle_bob, 8.5], ice, tint);
+                // Sweeping prism dragon tail
+                draw_swing_limb(draw, [0.0, 14.5 + idle_bob, 12.0], (age * 0.16).sin() * 18.0, [0.0, 1.0, 0.0], [-3.0, 11.5 + idle_bob, 12.0], [3.0, 17.5 + idle_bob, 32.0], cry, tint);
+                draw_swing_limb(draw, [0.0, 14.5 + idle_bob, 12.0], (age * 0.16).sin() * 22.0, [0.0, 1.0, 0.0], [-5.0, 13.0 + idle_bob, 30.0], [5.0, 16.0 + idle_bob, 36.0], ice, tint);
             }
         }
 

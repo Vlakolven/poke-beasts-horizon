@@ -1,0 +1,18 @@
+{
+  "template": "minecraft:wolf",
+  "shadow_radius": 0.5,
+  "attributes": {
+    "minecraft:max_health": 26.0,
+    "minecraft:movement_speed": 0.39
+  },
+  "passenger_attachments": [
+    0.0,
+    0.88,
+    0.0
+  ],
+  "sounds": {
+    "ambient": "poke_beasts:mob.arctic_fox.ambient",
+    "hurt": "poke_beasts:mob.arctic_fox.hurt",
+    "death": "poke_beasts:mob.arctic_fox.death"
+  }
+}

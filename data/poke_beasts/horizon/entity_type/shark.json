@@ -11,8 +11,8 @@
     0.0
   ],
   "sounds": {
-    "ambient": "minecraft:entity.dolphin.ambient",
-    "hurt": "minecraft:entity.dolphin.hurt",
-    "death": "minecraft:entity.dolphin.death"
+    "ambient": "poke_beasts:mob.shark.ambient",
+    "hurt": "poke_beasts:mob.shark.hurt",
+    "death": "poke_beasts:mob.shark.death"
   }
 }

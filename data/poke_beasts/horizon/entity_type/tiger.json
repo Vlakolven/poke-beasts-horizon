@@ -11,8 +11,8 @@
     0.0
   ],
   "sounds": {
-    "ambient": "minecraft:entity.ocelot.ambient",
-    "hurt": "minecraft:entity.ocelot.hurt",
-    "death": "minecraft:entity.ocelot.death"
+    "ambient": "poke_beasts:mob.tiger.ambient",
+    "hurt": "poke_beasts:mob.tiger.hurt",
+    "death": "poke_beasts:mob.tiger.death"
   }
 }

@@ -11,8 +11,8 @@
     0.0
   ],
   "sounds": {
-    "ambient": "minecraft:entity.polar_bear.ambient",
-    "hurt": "minecraft:entity.polar_bear.hurt",
-    "death": "minecraft:entity.polar_bear.death"
+    "ambient": "poke_beasts:mob.forest_bear.ambient",
+    "hurt": "poke_beasts:mob.forest_bear.hurt",
+    "death": "poke_beasts:mob.forest_bear.death"
   }
 }

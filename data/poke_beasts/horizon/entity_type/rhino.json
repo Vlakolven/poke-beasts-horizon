@@ -1,0 +1,18 @@
+{
+  "template": "minecraft:wolf",
+  "shadow_radius": 1.0,
+  "attributes": {
+    "minecraft:max_health": 58.0,
+    "minecraft:movement_speed": 0.35
+  },
+  "passenger_attachments": [
+    0.0,
+    1.62,
+    0.0
+  ],
+  "sounds": {
+    "ambient": "poke_beasts:mob.rhino.ambient",
+    "hurt": "poke_beasts:mob.rhino.hurt",
+    "death": "poke_beasts:mob.rhino.death"
+  }
+}

@@ -1,0 +1,103 @@
+schema = 1
+id = "pokesky_lite"
+name = "PokeSky Lite"
+version = "1.0.0"
+api = "0.2"
+description = "Cielo hermoso con atardeceres dorados, aurora nocturna, luces calidas y agua cristalina sin perder FPS (calibrado para Intel UHD)."
+authors = ["PokeBeasts"]
+license = "MIT"
+shared = ["common.wgsl"]
+
+[sky]
+file = "sky.wgsl"
+name = "Cielo y Aurora"
+
+[material]
+file = "material.wgsl"
+name = "Luces calidas y Agua"
+
+[[post]]
+file = "post/glow.wgsl"
+name = "Resplandor ligero"
+
+[[post]]
+file = "post/grade.wgsl"
+name = "Color y Contraste"
+
+[[options]]
+id = "sun_glow"
+name = "Brillo atardecer"
+description = "Calidez dorada y rosada alrededor del sol al amanecer y atardecer."
+type = "float"
+default = 0.75
+min = 0.0
+max = 1.0
+step = 0.05
+
+[[options]]
+id = "aurora"
+name = "Aurora nocturna"
+description = "Cortinas suaves de aurora boreal en noches despejadas."
+type = "float"
+default = 0.65
+min = 0.0
+max = 1.0
+step = 0.05
+
+[[options]]
+id = "warm_lights"
+name = "Luces calidas"
+description = "Tono acogedor dorado en antorchas, linternas, fogatas y bloques emisivos."
+type = "float"
+default = 0.55
+min = 0.0
+max = 1.0
+step = 0.05
+
+[[options]]
+id = "water_shimmer"
+name = "Reflejo de agua"
+description = "Brillo suave del sol y la luna sobre la superficie del agua."
+type = "float"
+default = 0.60
+min = 0.0
+max = 1.0
+step = 0.05
+
+[[options]]
+id = "glow"
+name = "Resplandor (Bloom)"
+description = "Halo suave alrededor de luces, antorchas, lava y el sol (8 taps rapidos)."
+type = "float"
+default = 0.35
+min = 0.0
+max = 1.0
+step = 0.05
+
+[[options]]
+id = "warmth"
+name = "Calidez solar"
+description = "Bano dorado al atardecer y frescura plateada de noche."
+type = "float"
+default = 0.35
+min = 0.0
+max = 1.0
+step = 0.05
+
+[[options]]
+id = "saturation"
+name = "Saturacion"
+type = "float"
+default = 1.12
+min = 0.5
+max = 1.6
+step = 0.05
+
+[[options]]
+id = "vignette"
+name = "Vineta sutil"
+type = "bool"
+default = true
+
+[budget]
+gpu_ms = 0.8

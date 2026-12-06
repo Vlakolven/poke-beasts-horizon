@@ -11,8 +11,8 @@
     0.0
   ],
   "sounds": {
-    "ambient": "minecraft:entity.blaze.ambient",
-    "hurt": "minecraft:entity.blaze.hurt",
-    "death": "minecraft:entity.blaze.death"
+    "ambient": "poke_beasts:mob.magma_drake.ambient",
+    "hurt": "poke_beasts:mob.magma_drake.hurt",
+    "death": "poke_beasts:mob.magma_drake.death"
   }
 }

@@ -1,4 +1,4 @@
-//! Compact binary wire codec for PokeBeasts v2.0 C2S & S2C payloads (`poke_beasts:c2s`, `poke_beasts:s2c`).
+//! Compact binary wire codec for PokeBeasts v3.0 C2S & S2C payloads (`poke_beasts:c2s`, `poke_beasts:s2c`).
 
 use crate::model::{BeastEntry, BeastOrder, TrainerBuffs};
 use crate::species::{Element, Nature};
@@ -26,6 +26,7 @@ pub const OP_DECLINE_TRADE: u8 = 17;   // []
 pub const OP_CHALLENGE_DUEL: u8 = 18;  // [peer_idx]
 pub const OP_ACCEPT_DUEL: u8 = 19;     // []
 pub const OP_DECLINE_DUEL: u8 = 20;    // []
+pub const OP_TAG_SWAP: u8 = 21;        // [target_slot] instant combat recall + deploy!
 
 // Mount input bitflags
 pub const MFLAG_FWD: u8 = 1 << 0;
@@ -43,6 +44,9 @@ pub const S2C_OPEN_HEAL_MACHINE: u8 = 3;
 pub const S2C_HEAL_PROGRESS: u8 = 4;
 pub const S2C_NIGHTFALL_CINEMATIC: u8 = 5;
 pub const S2C_TOAST: u8 = 6;
+pub const S2C_CAPTURE_CINEMATIC: u8 = 7;
+pub const S2C_VS_BANNER: u8 = 8;
+pub const S2C_SOUND_HINT: u8 = 9;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
@@ -51,6 +55,7 @@ pub enum BarRelation {
     WildHostile = 1,
     OwnBeast = 2,
     AllyBeast = 3,
+    WildBoss = 4,
 }
 
 impl BarRelation {
@@ -59,7 +64,8 @@ impl BarRelation {
             0 => Self::WildAnimal,
             1 => Self::WildHostile,
             2 => Self::OwnBeast,
-            _ => Self::AllyBeast,
+            3 => Self::AllyBeast,
+            _ => Self::WildBoss,
         }
     }
 }
@@ -75,12 +81,19 @@ pub struct NearbyBarInfo {
     pub relation: BarRelation,
     pub element: Element,
     pub shiny: bool,
+    pub is_rare: bool,
+    /// 0=Normal, 1=Alfa, 2=Legendario, 3=Jefe Alfa Salvaje
+    pub rank: u8,
     /// 0..=100 predicted catch % (0 if not catchable).
     pub catch_pct: u8,
     /// Non-empty when a wild monster is telegraphing/using a special ability.
     pub alert: String,
 }
 
+/// Nightfall stance per player:
+/// 0 = Deployed companion beast
+/// 1 = Scared / Defensive with Sword (all beasts fainted or empty party)
+/// 2 = Scared / Defensive with Bare Fists
 #[derive(Clone, Debug, PartialEq)]
 pub struct PeerSummary {
     pub name: String,
@@ -89,6 +102,8 @@ pub struct PeerSummary {
     pub lead_level: u16,
     pub lead_shiny: bool,
     pub entity_id: u32,
+    pub stance: u8,
+    pub huddled: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -98,18 +113,47 @@ pub struct SyncFullPacket {
     pub bestiary_count: u16,
     pub caught_ids: Vec<String>,
     pub buffs: TrainerBuffs,
-    pub special_cd_pct: u8, // 0 = ready, 1..=100 = remaining cooldown %
+    pub special_cd_pct: u8,
     pub riding_slot: Option<u8>,
     pub peers: Vec<String>,
-    pub incoming_trade: String, // "" if none, else "PlayerName|BeastName|Lv"
-    pub incoming_duel: String,  // "" if none, else "PlayerName"
-    pub duel_status: String,    // "" if none, else active duel banner
+    pub incoming_trade: String,
+    pub incoming_duel: String,
+    pub duel_status: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct NightfallPacket {
     pub duration_ticks: u16,
+    pub scared_mode: bool,
     pub players: Vec<PeerSummary>,
+}
+
+/// Cinematic capture stage:
+/// 0 = Shaking (`shakes` = 1..=3)
+/// 1 = Captured -> Party (`slot_or_pc` = party slot 1..=6)
+/// 2 = Captured -> PC Box (`slot_or_pc` = pc slot 1..=36)
+/// 3 = Escaped!
+#[derive(Clone, Debug, PartialEq)]
+pub struct CaptureCinematicPacket {
+    pub entity_id: u32,
+    pub pos: [f64; 3],
+    pub target_kind: String,
+    pub target_name: String,
+    pub ball_kind: u8,
+    pub stage: u8,
+    pub shakes: u8,
+    pub slot_or_pc: u8,
+    pub shiny: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct VsBannerPacket {
+    pub left_player: String,
+    pub left_kind: String,
+    pub left_beast: String,
+    pub right_player: String,
+    pub right_kind: String,
+    pub right_beast: String,
 }
 
 // === Low-level binary helpers ===
@@ -282,7 +326,7 @@ pub fn encode_sync_full(pkt: &SyncFullPacket) -> Vec<u8> {
 }
 
 pub fn decode_sync_full(data: &[u8]) -> Option<SyncFullPacket> {
-    let mut i = 1; // skip packet tag
+    let mut i = 1;
     let pcount = usize::from(get_u8(data, &mut i)?);
     let mut party = Vec::with_capacity(pcount);
     for _ in 0..pcount {
@@ -345,7 +389,7 @@ pub fn decode_sync_full(data: &[u8]) -> Option<SyncFullPacket> {
 }
 
 pub fn encode_nearby_bars(bars: &[NearbyBarInfo]) -> Vec<u8> {
-    let mut buf = Vec::with_capacity(64 + bars.len() * 48);
+    let mut buf = Vec::with_capacity(64 + bars.len() * 52);
     put_u8(&mut buf, S2C_NEARBY_BARS);
     put_u8(&mut buf, bars.len().min(40) as u8);
     for b in bars.iter().take(40) {
@@ -359,7 +403,8 @@ pub fn encode_nearby_bars(bars: &[NearbyBarInfo]) -> Vec<u8> {
         put_u16(&mut buf, b.level);
         put_u8(&mut buf, b.relation as u8);
         put_u8(&mut buf, b.element as u8);
-        put_u8(&mut buf, u8::from(b.shiny));
+        let flags = u8::from(b.shiny) | (u8::from(b.is_rare) << 1) | ((b.rank & 0x0F) << 2);
+        put_u8(&mut buf, flags);
         put_u8(&mut buf, b.catch_pct);
         put_str(&mut buf, &b.alert);
     }
@@ -381,7 +426,10 @@ pub fn decode_nearby_bars(data: &[u8]) -> Option<Vec<NearbyBarInfo>> {
         let level = get_u16(data, &mut i)?;
         let relation = BarRelation::from_u8(get_u8(data, &mut i)?);
         let element = Element::from_u8(get_u8(data, &mut i)?);
-        let shiny = get_u8(data, &mut i)? != 0;
+        let flags = get_u8(data, &mut i)?;
+        let shiny = (flags & 1) != 0;
+        let is_rare = (flags & 2) != 0;
+        let rank = (flags >> 2) & 0x0F;
         let catch_pct = get_u8(data, &mut i)?;
         let alert = get_str(data, &mut i)?;
         out.push(NearbyBarInfo {
@@ -394,6 +442,8 @@ pub fn decode_nearby_bars(data: &[u8]) -> Option<Vec<NearbyBarInfo>> {
             relation,
             element,
             shiny,
+            is_rare,
+            rank,
             catch_pct,
             alert,
         });
@@ -405,13 +455,15 @@ pub fn encode_nightfall(pkt: &NightfallPacket) -> Vec<u8> {
     let mut buf = Vec::with_capacity(128);
     put_u8(&mut buf, S2C_NIGHTFALL_CINEMATIC);
     put_u16(&mut buf, pkt.duration_ticks);
+    put_u8(&mut buf, u8::from(pkt.scared_mode));
     put_u8(&mut buf, pkt.players.len().min(12) as u8);
     for p in pkt.players.iter().take(12) {
         put_str(&mut buf, &p.name);
         put_str(&mut buf, &p.lead_kind);
         put_str(&mut buf, &p.lead_name);
         put_u16(&mut buf, p.lead_level);
-        put_u8(&mut buf, u8::from(p.lead_shiny));
+        let flags = u8::from(p.lead_shiny) | (u8::from(p.huddled) << 1) | ((p.stance & 0x07) << 2);
+        put_u8(&mut buf, flags);
         put_u32(&mut buf, p.entity_id);
     }
     buf
@@ -420,22 +472,109 @@ pub fn encode_nightfall(pkt: &NightfallPacket) -> Vec<u8> {
 pub fn decode_nightfall(data: &[u8]) -> Option<NightfallPacket> {
     let mut i = 1;
     let duration_ticks = get_u16(data, &mut i)?;
+    let scared_mode = get_u8(data, &mut i)? != 0;
     let cnt = usize::from(get_u8(data, &mut i)?);
     let mut players = Vec::with_capacity(cnt);
     for _ in 0..cnt {
+        let name = get_str(data, &mut i)?;
+        let lead_kind = get_str(data, &mut i)?;
+        let lead_name = get_str(data, &mut i)?;
+        let lead_level = get_u16(data, &mut i)?;
+        let flags = get_u8(data, &mut i)?;
+        let entity_id = get_u32(data, &mut i)?;
         players.push(PeerSummary {
-            name: get_str(data, &mut i)?,
-            lead_kind: get_str(data, &mut i)?,
-            lead_name: get_str(data, &mut i)?,
-            lead_level: get_u16(data, &mut i)?,
-            lead_shiny: get_u8(data, &mut i)? != 0,
-            entity_id: get_u32(data, &mut i)?,
+            name,
+            lead_kind,
+            lead_name,
+            lead_level,
+            lead_shiny: (flags & 1) != 0,
+            huddled: (flags & 2) != 0,
+            stance: (flags >> 2) & 0x07,
+            entity_id,
         });
     }
     Some(NightfallPacket {
         duration_ticks,
+        scared_mode,
         players,
     })
+}
+
+pub fn encode_capture_cinematic(pkt: &CaptureCinematicPacket) -> Vec<u8> {
+    let mut buf = Vec::with_capacity(80);
+    put_u8(&mut buf, S2C_CAPTURE_CINEMATIC);
+    put_u32(&mut buf, pkt.entity_id);
+    put_f64(&mut buf, pkt.pos[0]);
+    put_f64(&mut buf, pkt.pos[1]);
+    put_f64(&mut buf, pkt.pos[2]);
+    put_str(&mut buf, &pkt.target_kind);
+    put_str(&mut buf, &pkt.target_name);
+    put_u8(&mut buf, pkt.ball_kind);
+    put_u8(&mut buf, pkt.stage);
+    put_u8(&mut buf, pkt.shakes);
+    put_u8(&mut buf, pkt.slot_or_pc);
+    put_u8(&mut buf, u8::from(pkt.shiny));
+    buf
+}
+
+pub fn decode_capture_cinematic(data: &[u8]) -> Option<CaptureCinematicPacket> {
+    let mut i = 1;
+    Some(CaptureCinematicPacket {
+        entity_id: get_u32(data, &mut i)?,
+        pos: [
+            get_f64(data, &mut i)?,
+            get_f64(data, &mut i)?,
+            get_f64(data, &mut i)?,
+        ],
+        target_kind: get_str(data, &mut i)?,
+        target_name: get_str(data, &mut i)?,
+        ball_kind: get_u8(data, &mut i)?,
+        stage: get_u8(data, &mut i)?,
+        shakes: get_u8(data, &mut i)?,
+        slot_or_pc: get_u8(data, &mut i)?,
+        shiny: get_u8(data, &mut i)? != 0,
+    })
+}
+
+pub fn encode_vs_banner(pkt: &VsBannerPacket) -> Vec<u8> {
+    let mut buf = Vec::with_capacity(96);
+    put_u8(&mut buf, S2C_VS_BANNER);
+    put_str(&mut buf, &pkt.left_player);
+    put_str(&mut buf, &pkt.left_kind);
+    put_str(&mut buf, &pkt.left_beast);
+    put_str(&mut buf, &pkt.right_player);
+    put_str(&mut buf, &pkt.right_kind);
+    put_str(&mut buf, &pkt.right_beast);
+    buf
+}
+
+pub fn decode_vs_banner(data: &[u8]) -> Option<VsBannerPacket> {
+    let mut i = 1;
+    Some(VsBannerPacket {
+        left_player: get_str(data, &mut i)?,
+        left_kind: get_str(data, &mut i)?,
+        left_beast: get_str(data, &mut i)?,
+        right_player: get_str(data, &mut i)?,
+        right_kind: get_str(data, &mut i)?,
+        right_beast: get_str(data, &mut i)?,
+    })
+}
+
+pub fn encode_sound_hint(sound_id: &str, volume: f32, pitch: f32) -> Vec<u8> {
+    let mut buf = Vec::with_capacity(40);
+    put_u8(&mut buf, S2C_SOUND_HINT);
+    put_str(&mut buf, sound_id);
+    put_f32(&mut buf, volume);
+    put_f32(&mut buf, pitch);
+    buf
+}
+
+pub fn decode_sound_hint(data: &[u8]) -> Option<(String, f32, f32)> {
+    let mut i = 1;
+    let id = get_str(data, &mut i)?;
+    let vol = get_f32(data, &mut i)?;
+    let pitch = get_f32(data, &mut i)?;
+    Some((id, vol, pitch))
 }
 
 pub fn encode_toast(color: u32, title: &str, subtitle: &str) -> Vec<u8> {

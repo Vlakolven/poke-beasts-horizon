@@ -11,8 +11,8 @@
     0.0
   ],
   "sounds": {
-    "ambient": "minecraft:entity.phantom.ambient",
-    "hurt": "minecraft:entity.parrot.hurt",
-    "death": "minecraft:entity.parrot.death"
+    "ambient": "poke_beasts:mob.eagle.ambient",
+    "hurt": "poke_beasts:mob.eagle.hurt",
+    "death": "poke_beasts:mob.eagle.death"
   }
 }

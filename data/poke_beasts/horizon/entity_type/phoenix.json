@@ -1,0 +1,18 @@
+{
+  "template": "minecraft:parrot",
+  "shadow_radius": 0.75,
+  "attributes": {
+    "minecraft:max_health": 48.0,
+    "minecraft:movement_speed": 0.38
+  },
+  "passenger_attachments": [
+    0.0,
+    1.15,
+    0.0
+  ],
+  "sounds": {
+    "ambient": "poke_beasts:mob.phoenix.ambient",
+    "hurt": "poke_beasts:mob.phoenix.hurt",
+    "death": "poke_beasts:mob.phoenix.death"
+  }
+}

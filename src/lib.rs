@@ -105,7 +105,7 @@ impl Hooks for PokeBeastsMod {
         );
 
         let mut payloads = r.payload_handlers();
-        let mut reg = payloads.registrar("2");
+        let mut reg = payloads.registrar("3");
         reg.play_to_server(PayloadId(PAYLOAD_C2S.into()), Arc::new(C2sHandler));
         reg.play_to_client(PayloadId(PAYLOAD_S2C.into()), Some(Arc::new(S2cHandler)));
 
@@ -173,8 +173,8 @@ impl Hooks for PokeBeastsMod {
         let stack = event.stack?;
         let item = stack.item();
 
-        // Allow right-clicking your deployed beast with Saddle (mount) or XP Candy!
-        if item == keys.saddle || item == keys.xp_candy {
+        // Allow right-clicking your deployed beast with Saddle (mount), XP Candy, or Affinity Treats!
+        if item == keys.saddle || item == keys.xp_candy || server::is_affinity_treat(&keys, item) {
             let target = shost.entity(event.entity as u32)?;
             let t_pos = target.position(shost)?;
             let player = shost
@@ -235,9 +235,13 @@ impl Hooks for PokeBeastsMod {
         match host {
             HostSide::Client(chost) => {
                 if let Some(keys) = KEYS.get().copied()
-                    && item == keys.whistle
+                    && (item == keys.whistle || item == keys.recipe_book)
                 {
-                    ui::set_screen_mode(ui::ScreenMode::Main);
+                    if item == keys.recipe_book {
+                        ui::open_recipes_tab();
+                    } else {
+                        ui::set_screen_mode(ui::ScreenMode::Main);
+                    }
                     let _ = chost.mod_screen_open(ID);
                     let _ = chost.send_payload_to_server(
                         &PayloadId(PAYLOAD_C2S.into()),
@@ -249,7 +253,7 @@ impl Hooks for PokeBeastsMod {
             }
             HostSide::Server(shost) => {
                 if let Some(keys) = KEYS.get().copied() {
-                    if item == keys.whistle {
+                    if item == keys.whistle || item == keys.recipe_book {
                         *event.cancellation_result = InteractionResult::SuccessServer;
                         return Flow::Cancel;
                     }
@@ -345,22 +349,26 @@ mod tests {
     use super::*;
     use crate::model::{BeastEntry, BeastOrder, ServerConfig, TrainerBuffs};
     use crate::net::{
-        decode_nearby_bars, decode_nightfall, decode_sync_full, encode_nearby_bars,
-        encode_nightfall, encode_sync_full, BarRelation, NearbyBarInfo, NightfallPacket,
-        PeerSummary, SyncFullPacket,
+        decode_capture_cinematic, decode_nearby_bars, decode_nightfall, decode_sync_full,
+        decode_vs_banner, encode_capture_cinematic, encode_nearby_bars, encode_nightfall,
+        encode_sync_full, encode_vs_banner, BarRelation, CaptureCinematicPacket, NearbyBarInfo,
+        NightfallPacket, PeerSummary, SyncFullPacket, VsBannerPacket,
     };
     use crate::species::{compute_catch_chance, find_species, Element, Nature, SPECIES};
 
     #[test]
-    fn species_catalog_has_70_plus_and_14_custom_3d_creatures() {
-        assert!(SPECIES.len() >= 75, "expected 75+ species, got {}", SPECIES.len());
+    fn species_catalog_has_82_and_20_custom_3d_creatures() {
+        assert_eq!(SPECIES.len(), 82);
         let custom_cnt = SPECIES.iter().filter(|s| s.is_custom).count();
-        assert_eq!(custom_cnt, 14);
+        assert_eq!(custom_cnt, 20);
         assert!(find_species("poke_beasts:giraffe").is_some());
         assert!(find_species("poke_beasts:shark").is_some());
-        assert!(find_species("poke_beasts:magma_drake").is_some());
-        assert!(find_species("minecraft:cod").is_some());
-        assert!(find_species("minecraft:bat").is_some());
+        assert!(find_species("poke_beasts:gorilla").is_some());
+        assert!(find_species("poke_beasts:rhino").is_some());
+        assert!(find_species("poke_beasts:orca").is_some());
+        assert!(find_species("poke_beasts:arctic_fox").is_some());
+        assert!(find_species("poke_beasts:phoenix").is_some());
+        assert!(find_species("poke_beasts:crystal_dragon").is_some());
     }
 
     #[test]
@@ -439,28 +447,56 @@ mod tests {
             hp: 40.0,
             max_hp: 90.0,
             level: 18,
-            relation: BarRelation::WildHostile,
+            relation: BarRelation::WildBoss,
             element: Element::Ice,
             shiny: false,
+            is_rare: true,
+            rank: 3,
             catch_pct: 64,
-            alert: "⚠ Tormenta Glacial".into(),
+            alert: "! Tormenta Glacial".into(),
         }];
         let b_out = decode_nearby_bars(&encode_nearby_bars(&bars)).expect("decode bars");
         assert_eq!(b_out, bars);
 
         let nf = NightfallPacket {
-            duration_ticks: 90,
+            duration_ticks: 96,
+            scared_mode: true,
             players: vec![PeerSummary {
                 name: "Manukex".into(),
-                lead_kind: "poke_beasts:lion".into(),
-                lead_name: "Simba".into(),
-                lead_level: 22,
-                lead_shiny: true,
+                lead_kind: String::new(),
+                lead_name: "Espada en mano".into(),
+                lead_level: 0,
+                lead_shiny: false,
                 entity_id: 500,
+                stance: 1,
+                huddled: true,
             }],
         };
         let nf_out = decode_nightfall(&encode_nightfall(&nf)).expect("decode nightfall");
         assert_eq!(nf_out, nf);
+
+        let cap = CaptureCinematicPacket {
+            entity_id: 77,
+            pos: [1.0, 64.0, 2.0],
+            target_kind: "poke_beasts:phoenix".into(),
+            target_name: "Fénix".into(),
+            ball_kind: 2,
+            stage: 2,
+            shakes: 3,
+            slot_or_pc: 4,
+            shiny: true,
+        };
+        assert_eq!(decode_capture_cinematic(&encode_capture_cinematic(&cap)).unwrap(), cap);
+
+        let vs = VsBannerPacket {
+            left_player: "Manukex".into(),
+            left_kind: "poke_beasts:lion".into(),
+            left_beast: "Simba".into(),
+            right_player: "Pareja".into(),
+            right_kind: "poke_beasts:phoenix".into(),
+            right_beast: "Fénix".into(),
+        };
+        assert_eq!(decode_vs_banner(&encode_vs_banner(&vs)).unwrap(), vs);
     }
 
     #[test]

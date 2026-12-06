@@ -11,8 +11,8 @@
     0.0
   ],
   "sounds": {
-    "ambient": "minecraft:entity.ravager.roar",
-    "hurt": "minecraft:entity.wolf.hurt",
-    "death": "minecraft:entity.wolf.death"
+    "ambient": "poke_beasts:mob.lion.ambient",
+    "hurt": "poke_beasts:mob.lion.hurt",
+    "death": "poke_beasts:mob.lion.death"
   }
 }

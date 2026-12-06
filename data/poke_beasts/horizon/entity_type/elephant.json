@@ -11,8 +11,8 @@
     0.0
   ],
   "sounds": {
-    "ambient": "minecraft:entity.ravager.ambient",
-    "hurt": "minecraft:entity.ravager.hurt",
-    "death": "minecraft:entity.ravager.death"
+    "ambient": "poke_beasts:mob.elephant.ambient",
+    "hurt": "poke_beasts:mob.elephant.hurt",
+    "death": "poke_beasts:mob.elephant.death"
   }
 }

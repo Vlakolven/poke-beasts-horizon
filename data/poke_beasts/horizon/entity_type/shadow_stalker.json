@@ -11,8 +11,8 @@
     0.0
   ],
   "sounds": {
-    "ambient": "minecraft:entity.enderman.ambient",
-    "hurt": "minecraft:entity.enderman.hurt",
-    "death": "minecraft:entity.enderman.death"
+    "ambient": "poke_beasts:mob.shadow_stalker.ambient",
+    "hurt": "poke_beasts:mob.shadow_stalker.hurt",
+    "death": "poke_beasts:mob.shadow_stalker.death"
   }
 }

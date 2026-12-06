@@ -1,0 +1,18 @@
+{
+  "template": "minecraft:wolf",
+  "shadow_radius": 1.05,
+  "attributes": {
+    "minecraft:max_health": 50.0,
+    "minecraft:movement_speed": 0.36
+  },
+  "passenger_attachments": [
+    0.0,
+    1.12,
+    0.0
+  ],
+  "sounds": {
+    "ambient": "poke_beasts:mob.orca.ambient",
+    "hurt": "poke_beasts:mob.orca.hurt",
+    "death": "poke_beasts:mob.orca.death"
+  }
+}

@@ -435,6 +435,161 @@ def build_item_textures():
         "................",
     ], {"K": (14, 14, 22, 255), "D": (42, 34, 68, 255), "G": (252, 204, 54, 255), "C": (66, 240, 255, 255)}))
 
+    # Recipe Book (Gold-bound Smash/PokeTech Crafting Encyclopedia!)
+    write_png(f"assets/{MOD}/textures/item/recipe_book.png", 16, 16, make_grid([
+        "................",
+        "...KKKKKKKKKK...",
+        "..KGGGGGGGGGGK..",
+        "..KGRRRRRRRRGK..",
+        "..KGRCCCCCCRGK..",
+        "..KGRCWWWWCRGK..",
+        "..KGRCWWWWCRGK..",
+        "..KGRCCCCCCRGK..",
+        "..KGRRRRRRRRGK..",
+        "..KGRRGGGGRRGK..",
+        "..KGRRRRRRRRGK..",
+        "..KGGGGGGGGGGK..",
+        "..KWWWWWWWWWWK..",
+        "...KKKKKKKKKK...",
+        "................",
+        "................",
+    ], {
+        "K": (16, 18, 28, 255),
+        "G": (250, 204, 48, 255),
+        "R": (208, 38, 56, 255),
+        "C": (56, 208, 255, 255),
+        "W": (244, 246, 252, 255),
+    }))
+
+
+def write_rgba_buf(rel, w, h, buf):
+    rows = [
+        [tuple(buf[(y * w + x) * 4:(y * w + x) * 4 + 4]) for x in range(w)]
+        for y in range(h)
+    ]
+    write_png(rel, w, h, rows)
+
+
+def build_smash_gui_textures():
+    """Generate crisp Smash Bros Ultimate themed metallic/carbon PNG textures for DrawContext::sprite."""
+    # 1) smash_bg.png (256x144) — Carbon-weave obsidian arena with diagonal Smash emblem light beam!
+    w, h = 256, 144
+    buf = bytearray(w * h * 4)
+    for y in range(h):
+        for x in range(w):
+            # Subtle vertical metallic gradient
+            gy = y / (h - 1)
+            r = int(12 + gy * 10)
+            g = int(16 + gy * 12)
+            b = int(28 + gy * 20)
+            # Diagonal carbon-fiber weave pattern
+            if ((x + y) % 6 == 0) or ((x - y) % 12 == 0):
+                r += 5
+                g += 7
+                b += 11
+            # Subtle Smash cross light flare behind left/center
+            dx = abs(x - 68)
+            dy = abs(y - 84)
+            if dx < 14:
+                boost = int((14 - dx) * 1.1)
+                r = min(255, r + boost)
+                g = min(255, g + boost + 3)
+                b = min(255, b + boost + 8)
+            if dy < 8:
+                boost = int((8 - dy) * 1.4)
+                r = min(255, r + boost)
+                g = min(255, g + boost + 4)
+                b = min(255, b + boost + 10)
+            # Crisp metallic top/bottom rails & border
+            if y < 3 or y >= h - 3 or x < 2 or x >= w - 2:
+                r, g, b = 46, 74, 118
+            if y == 0 or y == h - 1:
+                r, g, b = 88, 178, 245
+            idx = (y * w + x) * 4
+            buf[idx:idx + 4] = bytes((r, g, b, 244))
+    write_rgba_buf(f"assets/{MOD}/textures/gui/smash_bg.png", w, h, buf)
+
+    # 2) card_metal.png (128x64) — Brushed titanium fighter card plate with diagonal energy sheen
+    w, h = 128, 64
+    buf = bytearray(w * h * 4)
+    for y in range(h):
+        for x in range(w):
+            gy = y / (h - 1)
+            r = int(22 + (1.0 - gy) * 16)
+            g = int(30 + (1.0 - gy) * 20)
+            b = int(48 + (1.0 - gy) * 28)
+            # Brushed horizontal metal grain + diagonal glossy sheen band
+            if y % 3 == 0:
+                r += 4; g += 5; b += 7
+            diag = abs((x - y * 1.6) - 24.0)
+            if diag < 10.0:
+                glow = int((10.0 - diag) * 2.2)
+                r = min(255, r + glow)
+                g = min(255, g + glow + 3)
+                b = min(255, b + glow + 7)
+            if x == 0 or x == w - 1 or y == 0 or y == h - 1:
+                r, g, b = 74, 108, 158
+            idx = (y * w + x) * 4
+            buf[idx:idx + 4] = bytes((r, g, b, 236))
+    write_rgba_buf(f"assets/{MOD}/textures/gui/card_metal.png", w, h, buf)
+
+    # 3) heal_bg.png (256x144) — Pokémon Center biotech healing bay glass & glowing circuit grid
+    w, h = 256, 144
+    buf = bytearray(w * h * 4)
+    for y in range(h):
+        for x in range(w):
+            r, g, b = 10, 22, 34
+            if x % 16 == 0 or y % 16 == 0:
+                r, g, b = 18, 44, 64
+            # Soft emerald-cyan center halo
+            dist = ((x - 128) ** 2 + (y - 72) ** 2) ** 0.5
+            if dist < 96:
+                f = (96.0 - dist) / 96.0
+                g = min(255, g + int(f * 36))
+                b = min(255, b + int(f * 42))
+            if y < 3 or y >= h - 3 or x < 2 or x >= w - 2:
+                r, g, b = 62, 212, 168
+            idx = (y * w + x) * 4
+            buf[idx:idx + 4] = bytes((r, g, b, 246))
+    write_rgba_buf(f"assets/{MOD}/textures/gui/heal_bg.png", w, h, buf)
+
+    # 4) craft_grid.png (96x96) — Recessed metallic 3x3 crafting table texture
+    w, h = 96, 96
+    buf = bytearray(w * h * 4)
+    for y in range(h):
+        for x in range(w):
+            r, g, b = 18, 24, 38
+            cx, cy = x % 32, y % 32
+            if 3 <= cx <= 28 and 3 <= cy <= 28:
+                r, g, b = 11, 15, 25
+                if cx == 3 or cy == 3:
+                    r, g, b = 6, 8, 15
+                elif cx == 28 or cy == 28:
+                    r, g, b = 52, 74, 112
+            if x == 0 or y == 0 or x == w - 1 or y == h - 1:
+                r, g, b = 250, 204, 48
+            idx = (y * w + x) * 4
+            buf[idx:idx + 4] = bytes((r, g, b, 245))
+    write_rgba_buf(f"assets/{MOD}/textures/gui/craft_grid.png", w, h, buf)
+
+    # 5) hud_plate.png (160x48) — Smash Ultimate dark metallic HUD combat plate
+    w, h = 160, 48
+    buf = bytearray(w * h * 4)
+    for y in range(h):
+        for x in range(w):
+            r, g, b, a = 14, 20, 34, 232
+            # Angled Smash cut on top-right & bottom-left corners!
+            if x + (h - 1 - y) * 0.35 > w - 2 or x < y * 0.25:
+                a = 0
+            else:
+                if (x + y) % 5 == 0:
+                    r += 5; g += 7; b += 11
+                if y <= 1 or y >= h - 2:
+                    r, g, b = 56, 189, 248
+            idx = (y * w + x) * 4
+            buf[idx:idx + 4] = bytes((r, g, b, a))
+    write_rgba_buf(f"assets/{MOD}/textures/gui/hud_plate.png", w, h, buf)
+
 
 def build_healing_machine_block():
     # Crisp PokéCenter-style Healing Machine block textures
@@ -568,7 +723,19 @@ def build_mob_textures():
         "mob_elephant_face": ((138, 142, 150), (104, 108, 116), "noise", (24, 24, 30), (240, 236, 222)),
         "mob_penguin_body": ((28, 34, 48), (242, 246, 252), "penguin", None, None),
         "mob_penguin_face": ((28, 34, 48), (242, 246, 252), "noise", (250, 250, 255), (246, 156, 36)),
-        # 4 New Custom Monsters
+        # 5 More New Animals (Gorilla, Rhino, Orca, Arctic Fox, Phoenix)
+        "mob_gorilla_fur": ((34, 34, 40), (54, 54, 64), "noise", None, None),
+        "mob_gorilla_silver": ((166, 174, 186), (126, 134, 146), "noise", None, None),
+        "mob_gorilla_face": ((46, 44, 50), (80, 74, 82), "noise", (245, 210, 62), (24, 22, 26)),
+        "mob_rhino_hide": ((108, 114, 124), (78, 84, 94), "scales", None, None),
+        "mob_rhino_face": ((114, 120, 130), (84, 90, 100), "scales", (24, 24, 28), (64, 68, 76)),
+        "mob_orca_skin": ((18, 22, 32), (242, 246, 252), "belly", None, None),
+        "mob_orca_face": ((18, 22, 32), (242, 246, 252), "belly", (246, 248, 255), (240, 244, 250)),
+        "mob_arctic_fox_fur": ((238, 246, 255), (194, 222, 245), "noise", None, None),
+        "mob_arctic_fox_face": ((244, 250, 255), (186, 218, 246), "noise", (42, 168, 248), (26, 32, 46)),
+        "mob_phoenix_feathers": ((236, 72, 24), (255, 212, 48), "feathers", None, None),
+        "mob_phoenix_face": ((248, 92, 28), (255, 224, 66), "feathers", (255, 246, 120), (255, 198, 42)),
+        # 5 New Custom Monsters (+ Crystal Dragon!)
         "mob_shadow_body": ((32, 22, 54), (96, 42, 178), "crystal", None, None),
         "mob_shadow_face": ((26, 18, 46), (140, 56, 245), "noise", (212, 86, 255), (120, 42, 210)),
         "mob_magma_scales": ((68, 24, 20), (255, 118, 24), "magma", None, None),
@@ -577,6 +744,8 @@ def build_mob_textures():
         "mob_frost_face": ((98, 188, 240), (210, 248, 255), "crystal", (220, 255, 255), (56, 136, 206)),
         "mob_storm_feathers": ((52, 68, 116), (250, 218, 66), "feathers", None, None),
         "mob_storm_face": ((64, 82, 136), (250, 218, 66), "noise", (255, 238, 74), (245, 198, 42)),
+        "mob_crystal_scales": ((124, 96, 234), (118, 238, 255), "crystal", None, None),
+        "mob_crystal_face": ((142, 108, 248), (148, 246, 255), "crystal", (172, 255, 255), (216, 168, 255)),
         # Accent textures (ivory tusk, gold beak, crimson claw)
         "mob_ivory": ((244, 238, 220), (218, 210, 188), "noise", None, None),
     }
@@ -592,6 +761,7 @@ def build_items_and_recipes():
         "master_ball": {"template": "minecraft:paper", "max_stack_size": 16, "rarity": "epic"},
         "dark_ball": {"template": "minecraft:paper", "max_stack_size": 16, "rarity": "rare"},
         "beast_whistle": {"template": "minecraft:paper", "max_stack_size": 1, "rarity": "rare"},
+        "recipe_book": {"template": "minecraft:book", "max_stack_size": 1, "rarity": "uncommon"},
         "beast_saddle": {"template": "minecraft:saddle", "max_stack_size": 1, "rarity": "rare"},
         "xp_candy": {"template": "minecraft:amethyst_shard", "max_stack_size": 64, "rarity": "uncommon"},
         # 3 Weapons
@@ -686,6 +856,7 @@ def build_items_and_recipes():
             f"{MOD}:dark_ball",
             f"{MOD}:master_ball",
             f"{MOD}:beast_whistle",
+            f"{MOD}:recipe_book",
             f"{MOD}:beast_saddle",
             f"{MOD}:xp_candy",
             f"{MOD}:healing_machine",
@@ -710,6 +881,7 @@ def build_items_and_recipes():
         "dark_ball": ([" O ", "EBE", " O "], {"O": "minecraft:obsidian", "E": "minecraft:ender_pearl", "B": f"{MOD}:great_ball"}, f"{MOD}:dark_ball", 2),
         "master_ball": ([" D ", "ABA", " D "], {"D": "minecraft:diamond", "A": "minecraft:amethyst_shard", "B": f"{MOD}:great_ball"}, f"{MOD}:master_ball", 2),
         "beast_whistle": ([" G ", "GAG", " S "], {"G": "minecraft:gold_ingot", "A": "minecraft:amethyst_shard", "S": "minecraft:string"}, f"{MOD}:beast_whistle", 1),
+        "recipe_book": ([" R ", "PBP", " P "], {"R": "minecraft:redstone", "P": "minecraft:paper", "B": "minecraft:book"}, f"{MOD}:recipe_book", 1),
         "beast_saddle": (["LLL", "GAG", "I I"], {"L": "minecraft:leather", "G": "minecraft:gold_ingot", "A": "minecraft:amethyst_shard", "I": "minecraft:iron_ingot"}, f"{MOD}:beast_saddle", 1),
         "xp_candy": ([" S ", "SLS", " S "], {"S": "minecraft:sugar", "L": "minecraft:lapis_lazuli"}, f"{MOD}:xp_candy", 4),
         "healing_machine": (["IGI", "RDR", "III"], {"I": "minecraft:iron_ingot", "G": "minecraft:glass", "R": "minecraft:redstone_block", "D": "minecraft:diamond"}, f"{MOD}:healing_machine", 1),
@@ -743,28 +915,34 @@ def build_entity_types():
             "damage": 0.0,
         })
 
-    # 10 Brand-New 3D Custom Animals + 4 Brand-New 3D Custom Monsters!
-    # Using only Horizon's verified living templates (wolf, parrot, zombie) + custom attributes + passenger seats!
+    # 15 Brand-New 3D Custom Animals + 5 Brand-New 3D Custom Monsters!
+    # Every single creature uses its own custom synthesized poke_beasts:mob.<id>.* sound events!
     living = {
-        # 10 New Animals
-        "giraffe": ("minecraft:wolf", 38.0, 0.34, 0.75, [0.0, 2.05, 0.0], {"ambient": "minecraft:entity.camel.ambient", "hurt": "minecraft:entity.camel.hurt", "death": "minecraft:entity.camel.death"}),
-        "forest_bear": ("minecraft:wolf", 46.0, 0.28, 0.85, [0.0, 1.35, 0.0], {"ambient": "minecraft:entity.polar_bear.ambient", "hurt": "minecraft:entity.polar_bear.hurt", "death": "minecraft:entity.polar_bear.death"}),
-        "lion": ("minecraft:wolf", 36.0, 0.36, 0.7, [0.0, 1.15, 0.0], {"ambient": "minecraft:entity.ravager.roar", "hurt": "minecraft:entity.wolf.hurt", "death": "minecraft:entity.wolf.death"}),
-        "tiger": ("minecraft:wolf", 34.0, 0.38, 0.7, [0.0, 1.10, 0.0], {"ambient": "minecraft:entity.ocelot.ambient", "hurt": "minecraft:entity.ocelot.hurt", "death": "minecraft:entity.ocelot.death"}),
-        "crocodile": ("minecraft:wolf", 40.0, 0.28, 0.85, [0.0, 0.82, 0.0], {"ambient": "minecraft:entity.sniffer.idle", "hurt": "minecraft:entity.turtle.hurt", "death": "minecraft:entity.turtle.death"}),
-        "shark": ("minecraft:wolf", 42.0, 0.34, 0.85, [0.0, 0.95, 0.0], {"ambient": "minecraft:entity.dolphin.ambient", "hurt": "minecraft:entity.dolphin.hurt", "death": "minecraft:entity.dolphin.death"}),
-        "eagle": ("minecraft:parrot", 26.0, 0.34, 0.55, [0.0, 0.95, 0.0], {"ambient": "minecraft:entity.phantom.ambient", "hurt": "minecraft:entity.parrot.hurt", "death": "minecraft:entity.parrot.death"}),
-        "capybara": ("minecraft:wolf", 30.0, 0.27, 0.6, [0.0, 0.90, 0.0], {"ambient": "minecraft:entity.panda.ambient", "hurt": "minecraft:entity.panda.hurt", "death": "minecraft:entity.panda.death"}),
-        "elephant": ("minecraft:wolf", 64.0, 0.26, 1.2, [0.0, 2.15, 0.0], {"ambient": "minecraft:entity.ravager.ambient", "hurt": "minecraft:entity.ravager.hurt", "death": "minecraft:entity.ravager.death"}),
-        "penguin": ("minecraft:wolf", 24.0, 0.30, 0.45, [0.0, 0.92, 0.0], {"ambient": "minecraft:entity.chicken.ambient", "hurt": "minecraft:entity.chicken.hurt", "death": "minecraft:entity.chicken.death"}),
-        # 4 New Custom Monsters
-        "shadow_stalker": ("minecraft:zombie", 46.0, 0.33, 0.65, [0.0, 2.05, 0.0], {"ambient": "minecraft:entity.enderman.ambient", "hurt": "minecraft:entity.enderman.hurt", "death": "minecraft:entity.enderman.death"}),
-        "magma_drake": ("minecraft:zombie", 56.0, 0.32, 0.95, [0.0, 1.55, 0.0], {"ambient": "minecraft:entity.blaze.ambient", "hurt": "minecraft:entity.blaze.hurt", "death": "minecraft:entity.blaze.death"}),
-        "frost_golem": ("minecraft:zombie", 68.0, 0.24, 1.05, [0.0, 2.20, 0.0], {"ambient": "minecraft:entity.iron_golem.damage", "hurt": "minecraft:block.glass.break", "death": "minecraft:entity.iron_golem.death"}),
-        "storm_griffin": ("minecraft:zombie", 52.0, 0.35, 0.9, [0.0, 1.55, 0.0], {"ambient": "minecraft:entity.phantom.ambient", "hurt": "minecraft:entity.phantom.hurt", "death": "minecraft:entity.phantom.death"}),
+        # 15 New Animals
+        "giraffe":      ("minecraft:wolf",   38.0, 0.34, 0.75, [0.0, 2.05, 0.0]),
+        "forest_bear":  ("minecraft:wolf",   46.0, 0.28, 0.85, [0.0, 1.35, 0.0]),
+        "lion":         ("minecraft:wolf",   36.0, 0.36, 0.70, [0.0, 1.15, 0.0]),
+        "tiger":        ("minecraft:wolf",   34.0, 0.38, 0.70, [0.0, 1.10, 0.0]),
+        "crocodile":    ("minecraft:wolf",   40.0, 0.28, 0.85, [0.0, 0.82, 0.0]),
+        "shark":        ("minecraft:wolf",   42.0, 0.34, 0.85, [0.0, 0.95, 0.0]),
+        "eagle":        ("minecraft:parrot", 26.0, 0.34, 0.55, [0.0, 0.95, 0.0]),
+        "capybara":     ("minecraft:wolf",   30.0, 0.27, 0.60, [0.0, 0.90, 0.0]),
+        "elephant":     ("minecraft:wolf",   64.0, 0.26, 1.20, [0.0, 2.15, 0.0]),
+        "penguin":      ("minecraft:wolf",   24.0, 0.30, 0.45, [0.0, 0.92, 0.0]),
+        "gorilla":      ("minecraft:wolf",   52.0, 0.31, 0.85, [0.0, 1.48, 0.0]),
+        "rhino":        ("minecraft:wolf",   58.0, 0.35, 1.00, [0.0, 1.62, 0.0]),
+        "orca":         ("minecraft:wolf",   50.0, 0.36, 1.05, [0.0, 1.12, 0.0]),
+        "arctic_fox":   ("minecraft:wolf",   26.0, 0.39, 0.50, [0.0, 0.88, 0.0]),
+        "phoenix":      ("minecraft:parrot", 48.0, 0.38, 0.75, [0.0, 1.15, 0.0]),
+        # 5 New Custom Monsters
+        "shadow_stalker": ("minecraft:zombie", 46.0, 0.33, 0.65, [0.0, 2.05, 0.0]),
+        "magma_drake":    ("minecraft:zombie", 56.0, 0.32, 0.95, [0.0, 1.55, 0.0]),
+        "frost_golem":    ("minecraft:zombie", 68.0, 0.24, 1.05, [0.0, 2.20, 0.0]),
+        "storm_griffin":  ("minecraft:zombie", 52.0, 0.35, 0.90, [0.0, 1.55, 0.0]),
+        "crystal_dragon": ("minecraft:zombie", 74.0, 0.34, 1.15, [0.0, 1.72, 0.0]),
     }
 
-    for eid, (tpl, hp, spd, shadow, seat, sounds) in living.items():
+    for eid, (tpl, hp, spd, shadow, seat) in living.items():
         write_json(f"data/{MOD}/horizon/entity_type/{eid}.json", {
             "template": tpl,
             "shadow_radius": shadow,
@@ -773,7 +951,11 @@ def build_entity_types():
                 "minecraft:movement_speed": spd,
             },
             "passenger_attachments": seat,
-            "sounds": sounds,
+            "sounds": {
+                "ambient": f"{MOD}:mob.{eid}.ambient",
+                "hurt": f"{MOD}:mob.{eid}.hurt",
+                "death": f"{MOD}:mob.{eid}.death",
+            },
         })
 
 
@@ -785,6 +967,7 @@ def build_lang():
         f"item.{MOD}.master_ball": "Master Esfera",
         f"item.{MOD}.dark_ball": "Esfera Oscura",
         f"item.{MOD}.beast_whistle": "Silbato de Bestias",
+        f"item.{MOD}.recipe_book": "Libro de Recetas PokeBeasts",
         f"item.{MOD}.beast_saddle": "Montura de Bestias",
         f"item.{MOD}.xp_candy": "Caramelo de XP",
         f"block.{MOD}.healing_machine": "Máquina de Curación",
@@ -810,10 +993,16 @@ def build_lang():
         f"entity.{MOD}.capybara": "Capibara",
         f"entity.{MOD}.elephant": "Elefante",
         f"entity.{MOD}.penguin": "Pingüino",
+        f"entity.{MOD}.gorilla": "Gorila",
+        f"entity.{MOD}.rhino": "Rinoceronte",
+        f"entity.{MOD}.orca": "Orca",
+        f"entity.{MOD}.arctic_fox": "Zorro Ártico",
+        f"entity.{MOD}.phoenix": "Fénix",
         f"entity.{MOD}.shadow_stalker": "Acechador Sombrío",
         f"entity.{MOD}.magma_drake": "Draco de Magma",
         f"entity.{MOD}.frost_golem": "Coloso Helado",
         f"entity.{MOD}.storm_griffin": "Grifo de Tormenta",
+        f"entity.{MOD}.crystal_dragon": "Dragón de Cristal",
         f"entity.{MOD}.thrown_capture_ball": "Esfera de Captura",
         f"entity.{MOD}.thrown_great_ball": "Super Esfera",
         f"entity.{MOD}.thrown_master_ball": "Master Esfera",
@@ -833,6 +1022,7 @@ def build_lang():
         f"item.{MOD}.master_ball": "Master Ball",
         f"item.{MOD}.dark_ball": "Dark Ball",
         f"item.{MOD}.beast_whistle": "Beast Whistle",
+        f"item.{MOD}.recipe_book": "PokeBeasts Recipe Book",
         f"item.{MOD}.beast_saddle": "Beast Saddle",
         f"item.{MOD}.xp_candy": "XP Candy",
         f"block.{MOD}.healing_machine": "Healing Machine",
@@ -858,10 +1048,16 @@ def build_lang():
         f"entity.{MOD}.capybara": "Capybara",
         f"entity.{MOD}.elephant": "Elephant",
         f"entity.{MOD}.penguin": "Penguin",
+        f"entity.{MOD}.gorilla": "Gorilla",
+        f"entity.{MOD}.rhino": "Rhino",
+        f"entity.{MOD}.orca": "Orca",
+        f"entity.{MOD}.arctic_fox": "Arctic Fox",
+        f"entity.{MOD}.phoenix": "Phoenix",
         f"entity.{MOD}.shadow_stalker": "Shadow Stalker",
         f"entity.{MOD}.magma_drake": "Magma Drake",
         f"entity.{MOD}.frost_golem": "Frost Colossus",
         f"entity.{MOD}.storm_griffin": "Storm Griffin",
+        f"entity.{MOD}.crystal_dragon": "Crystal Dragon",
         f"entity.{MOD}.thrown_capture_ball": "Capture Ball",
         f"entity.{MOD}.thrown_great_ball": "Great Ball",
         f"entity.{MOD}.thrown_master_ball": "Master Ball",
@@ -881,9 +1077,10 @@ def build_lang():
 
 if __name__ == "__main__":
     build_item_textures()
+    build_smash_gui_textures()
     build_healing_machine_block()
     build_mob_textures()
     build_items_and_recipes()
     build_entity_types()
     build_lang()
-    print("Generated PokeBeasts v2.0.0 assets: 18 items, 1 block, 18 entity types, 29 mob textures, 19 recipes.")
+    print("Generated PokeBeasts v3.0.0 assets: 19 items, 1 block, 24 entity types, 42 mob textures, 5 Smash GUI textures, 20 recipes.")

@@ -11,8 +11,8 @@
     0.0
   ],
   "sounds": {
-    "ambient": "minecraft:entity.camel.ambient",
-    "hurt": "minecraft:entity.camel.hurt",
-    "death": "minecraft:entity.camel.death"
+    "ambient": "poke_beasts:mob.giraffe.ambient",
+    "hurt": "poke_beasts:mob.giraffe.hurt",
+    "death": "poke_beasts:mob.giraffe.death"
   }
 }

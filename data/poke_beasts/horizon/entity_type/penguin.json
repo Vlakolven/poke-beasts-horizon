@@ -11,8 +11,8 @@
     0.0
   ],
   "sounds": {
-    "ambient": "minecraft:entity.chicken.ambient",
-    "hurt": "minecraft:entity.chicken.hurt",
-    "death": "minecraft:entity.chicken.death"
+    "ambient": "poke_beasts:mob.penguin.ambient",
+    "hurt": "poke_beasts:mob.penguin.hurt",
+    "death": "poke_beasts:mob.penguin.death"
   }
 }

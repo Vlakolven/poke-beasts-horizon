@@ -1,4 +1,4 @@
-name: Build PokeBeasts (.hmod Wasm)
+name: Build PokeBeasts (.hmod Wasm + PokeSky Lite .hshader)
 
 on:
   push:
@@ -25,28 +25,40 @@ jobs:
           rustup default ${{ env.RUST_TOOLCHAIN }}
           rustup target add wasm32-unknown-unknown --toolchain ${{ env.RUST_TOOLCHAIN }}
 
-      - name: Restore cargo-horizon-mod cache
+      - name: Ensure ffmpeg is installed for OGG Vorbis sound generation
+        run: |
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y ffmpeg
+          fi
+          ffmpeg -version | head -n 1
+
+      - name: Restore Horizon CLI tools cache (cargo-horizon-mod + horizon-shader)
         id: cache-tool
         uses: actions/cache/restore@v4
         with:
-          path: ~/.cargo/bin/cargo-horizon-mod
-          key: cargo-horizon-mod-${{ env.HORIZON_SDK_COMMIT }}
+          path: |
+            ~/.cargo/bin/cargo-horizon-mod
+            ~/.cargo/bin/horizon-shader
+          key: horizon-tools-${{ env.HORIZON_SDK_COMMIT }}
 
-      - name: Build cargo-horizon-mod from official dl.playhorizon.dev source
+      - name: Build cargo-horizon-mod & horizon-shader from official dl.playhorizon.dev source
         if: steps.cache-tool.outputs.cache-hit != 'true'
         run: |
           curl -fsSL "https://dl.playhorizon.dev/nightly/horizon-source.tar.gz" -o /tmp/horizon-source.tar.gz
           mkdir -p /tmp/horizon-src
           tar -xzf /tmp/horizon-source.tar.gz -C /tmp/horizon-src --strip-components=1
           cargo install --locked --path /tmp/horizon-src/crates/cargo-horizon-mod
+          cargo install --locked --path /tmp/horizon-src/crates/horizon-shader-api --bin horizon-shader
           rm -rf /tmp/horizon-src /tmp/horizon-source.tar.gz
 
-      - name: Save cargo-horizon-mod cache
+      - name: Save Horizon CLI tools cache
         if: steps.cache-tool.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
-          path: ~/.cargo/bin/cargo-horizon-mod
-          key: cargo-horizon-mod-${{ env.HORIZON_SDK_COMMIT }}
+          path: |
+            ~/.cargo/bin/cargo-horizon-mod
+            ~/.cargo/bin/horizon-shader
+          key: horizon-tools-${{ env.HORIZON_SDK_COMMIT }}
 
       - name: Mirror signed Horizon f1bb66f SDK from dl.playhorizon.dev
         run: |
@@ -56,25 +68,42 @@ jobs:
             curl -fsSL "https://dl.playhorizon.dev/${TAG}/${f}" -o "${HORIZON_SDK_BASE}/${TAG}/${f}"
           done
 
-      - name: Regenerate item assets
-        run: python3 scripts/gen_assets.py
+      - name: Generate assets, Smash GUI textures, recipes & 75 custom OGG sounds
+        run: |
+          python3 scripts/gen_assets.py
+          python3 scripts/gen_sounds.py
+          OGG_COUNT=$(find assets/poke_beasts/sounds -name '*.ogg' | wc -l)
+          echo "Generated OGG sound files: ${OGG_COUNT}"
+          test "${OGG_COUNT}" -eq 75
 
-      - name: Build WebAssembly .hmod package (verifies signed SDK)
+      - name: Build & verify WebAssembly .hmod package
         run: |
           cargo horizon-mod build --wasm
           cargo horizon-mod check target/horizon-mod/poke_beasts.hmod
 
+      - name: Check & pack PokeSky Lite Vulkan WGSL shader (.hshader)
+        run: |
+          horizon-shader check shaders/pokesky_lite
+          horizon-shader pack shaders/pokesky_lite
+          mkdir -p target
+          cp shaders/pokesky_lite-*.hshader target/PokeSky_Lite.hshader
+          ls -lh target/PokeSky_Lite.hshader
+
       - name: Run Rust unit tests
         run: cargo test
 
-      - name: Upload poke_beasts.hmod artifact
+      - name: Upload poke_beasts.hmod and PokeSky_Lite.hshader artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: poke-beasts-hmod
-          path: target/horizon-mod/poke_beasts.hmod
+          name: poke-beasts-v3-bundle
+          path: |
+            target/horizon-mod/poke_beasts.hmod
+            target/PokeSky_Lite.hshader
 
       - name: Publish GitHub Release on tag
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: target/horizon-mod/poke_beasts.hmod
+          files: |
+            target/horizon-mod/poke_beasts.hmod
+            target/PokeSky_Lite.hshader

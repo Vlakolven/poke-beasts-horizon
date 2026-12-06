@@ -11,8 +11,8 @@
     0.0
   ],
   "sounds": {
-    "ambient": "minecraft:entity.iron_golem.damage",
-    "hurt": "minecraft:block.glass.break",
-    "death": "minecraft:entity.iron_golem.death"
+    "ambient": "poke_beasts:mob.frost_golem.ambient",
+    "hurt": "poke_beasts:mob.frost_golem.hurt",
+    "death": "poke_beasts:mob.frost_golem.death"
   }
 }

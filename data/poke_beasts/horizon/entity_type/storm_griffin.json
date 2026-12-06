@@ -11,8 +11,8 @@
     0.0
   ],
   "sounds": {
-    "ambient": "minecraft:entity.phantom.ambient",
-    "hurt": "minecraft:entity.phantom.hurt",
-    "death": "minecraft:entity.phantom.death"
+    "ambient": "poke_beasts:mob.storm_griffin.ambient",
+    "hurt": "poke_beasts:mob.storm_griffin.hurt",
+    "death": "poke_beasts:mob.storm_griffin.death"
   }
 }

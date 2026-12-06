@@ -1,4 +1,4 @@
-//! Species catalog (76+ catchable animals & monsters, including 14 brand-new 3D creatures),
+//! Species catalog (82 catchable animals & monsters, including 20 brand-new 3D creatures),
 //! elemental type chart, special abilities, mount capabilities, and natures.
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -226,6 +226,13 @@ pub struct SpeciesInfo {
     pub catch_rate: f32,
 }
 
+impl SpeciesInfo {
+    /// True if this species triggers the Nearby Rare/Boss Radar when spotted in the wild.
+    pub fn is_rare(&self) -> bool {
+        self.catch_rate <= 0.24 || (self.is_custom && self.is_monster)
+    }
+}
+
 macro_rules! sp {
     ($id:expr, $name:expr, $hp:expr, $atk:expr, $sc:expr, $el:ident, $ab:ident, $mt:ident, $mon:expr, $rng:expr, $cus:expr, $cr:expr) => {
         SpeciesInfo {
@@ -246,7 +253,7 @@ macro_rules! sp {
 }
 
 pub const SPECIES: &[SpeciesInfo] = &[
-    // === 10 BRAND-NEW CUSTOM 3D ANIMALS ===
+    // === 15 BRAND-NEW CUSTOM 3D ANIMALS ===
     sp!("poke_beasts:giraffe", "Jirafa", 38.0, 7.0, 14.0, Nature, RoyalRoar, FastGround, false, false, true, 0.35),
     sp!("poke_beasts:forest_bear", "Oso de Bosque", 46.0, 8.5, 17.0, Earth, SeismicSlam, Ground, false, false, true, 0.30),
     sp!("poke_beasts:lion", "León", 36.0, 9.0, 20.0, Beast, RoyalRoar, FastGround, false, false, true, 0.30),
@@ -257,12 +264,18 @@ pub const SPECIES: &[SpeciesInfo] = &[
     sp!("poke_beasts:capybara", "Capibara", 30.0, 5.5, 25.0, Nature, ZenHeal, Aquatic, false, false, true, 0.45),
     sp!("poke_beasts:elephant", "Elefante", 64.0, 10.5, 12.0, Earth, SeismicSlam, Ground, false, false, true, 0.24),
     sp!("poke_beasts:penguin", "Pingüino", 24.0, 6.0, 28.0, Ice, FrostNova, Aquatic, false, true, true, 0.48),
+    sp!("poke_beasts:gorilla", "Gorila", 52.0, 10.5, 16.0, Earth, SeismicSlam, Ground, false, false, true, 0.26),
+    sp!("poke_beasts:rhino", "Rinoceronte", 58.0, 10.0, 15.0, Steel, SeismicSlam, FastGround, false, false, true, 0.24),
+    sp!("poke_beasts:orca", "Orca", 50.0, 10.5, 15.0, Water, TidalSurge, Aquatic, false, false, true, 0.24),
+    sp!("poke_beasts:arctic_fox", "Zorro Ártico", 26.0, 7.5, 28.0, Ice, FrostNova, FastGround, false, false, true, 0.36),
+    sp!("poke_beasts:phoenix", "Fénix", 48.0, 11.0, 18.0, Fire, MagmaBreath, Flying, false, true, true, 0.16),
 
-    // === 4 BRAND-NEW CUSTOM 3D MONSTERS ===
+    // === 5 BRAND-NEW CUSTOM 3D MONSTERS ===
     sp!("poke_beasts:shadow_stalker", "Acechador Sombrío", 46.0, 10.0, 16.0, Shadow, ShadowBlink, FastGround, true, false, true, 0.18),
     sp!("poke_beasts:magma_drake", "Draco de Magma", 56.0, 11.0, 15.0, Fire, MagmaBreath, Flying, true, true, true, 0.15),
     sp!("poke_beasts:frost_golem", "Coloso Helado", 68.0, 11.5, 13.0, Ice, FrostNova, Ground, true, true, true, 0.15),
     sp!("poke_beasts:storm_griffin", "Grifo de Tormenta", 52.0, 10.5, 16.0, Storm, StormBolt, Flying, true, true, true, 0.16),
+    sp!("poke_beasts:crystal_dragon", "Dragón de Cristal", 74.0, 13.0, 13.0, Ice, FrostNova, Flying, true, true, true, 0.12),
 
     // === 38 VANILLA ANIMALS (incl. Polar Bear, Fish, Bats, Dolphins, Allays, Golems!) ===
     sp!("minecraft:wolf", "Lobo", 22.0, 6.0, 28.0, Beast, FeralBite, FastGround, false, false, false, 0.50),

@@ -22,13 +22,15 @@ use crate::model::{
     MAX_LEVEL, MAX_PARTY, MAX_PC,
 };
 use crate::net::{
-    decode_mount_input, encode_nearby_bars, encode_nightfall, encode_sync_full, encode_toast,
-    get_str, BarRelation, NearbyBarInfo, NightfallPacket, PeerSummary, SyncFullPacket, MFLAG_BACK,
-    MFLAG_FWD, MFLAG_JUMP, MFLAG_LEFT, MFLAG_RIGHT, MFLAG_SNEAK, MFLAG_SPRINT, OP_ACCEPT_DUEL,
-    OP_ACCEPT_TRADE, OP_ATTACK_LOOK, OP_CHALLENGE_DUEL, OP_DECLINE_DUEL, OP_DECLINE_TRADE,
-    OP_HEAL_MACHINE_START, OP_MOUNT_INPUT, OP_MOVE_FROM_PC, OP_MOVE_TO_PC, OP_PROPOSE_TRADE,
-    OP_RELEASE, OP_RENAME_BEAST, OP_REQUEST_SYNC, OP_SET_ORDER, OP_SWAP_PARTY, OP_TOGGLE_DEPLOY,
-    OP_TOGGLE_MOUNT, OP_USE_SPECIAL, PAYLOAD_S2C, S2C_HEAL_PROGRESS, S2C_OPEN_HEAL_MACHINE,
+    decode_mount_input, encode_capture_cinematic, encode_nearby_bars, encode_nightfall,
+    encode_sound_hint, encode_sync_full, encode_toast, encode_vs_banner, get_str, BarRelation,
+    CaptureCinematicPacket, NearbyBarInfo, NightfallPacket, PeerSummary, SyncFullPacket,
+    VsBannerPacket, MFLAG_BACK, MFLAG_FWD, MFLAG_JUMP, MFLAG_LEFT, MFLAG_RIGHT, MFLAG_SNEAK,
+    MFLAG_SPRINT, OP_ACCEPT_DUEL, OP_ACCEPT_TRADE, OP_ATTACK_LOOK, OP_CHALLENGE_DUEL,
+    OP_DECLINE_DUEL, OP_DECLINE_TRADE, OP_HEAL_MACHINE_START, OP_MOUNT_INPUT, OP_MOVE_FROM_PC,
+    OP_MOVE_TO_PC, OP_PROPOSE_TRADE, OP_RELEASE, OP_RENAME_BEAST, OP_REQUEST_SYNC, OP_SET_ORDER,
+    OP_SWAP_PARTY, OP_TAG_SWAP, OP_TOGGLE_DEPLOY, OP_TOGGLE_MOUNT, OP_USE_SPECIAL, PAYLOAD_S2C,
+    S2C_HEAL_PROGRESS, S2C_OPEN_HEAL_MACHINE,
 };
 use crate::species::{
     compute_catch_chance, element_of, find_species, is_hostile_mob, MountKind, Nature,
@@ -42,6 +44,7 @@ pub struct ModKeys {
     pub master_ball: ItemKey,
     pub dark_ball: ItemKey,
     pub whistle: ItemKey,
+    pub recipe_book: ItemKey,
     pub saddle: ItemKey,
     pub xp_candy: ItemKey,
     pub healing_machine_item: ItemKey,
@@ -57,6 +60,33 @@ pub struct ModKeys {
     pub alpha_chestplate: ItemKey,
     pub alpha_leggings: ItemKey,
     pub alpha_boots: ItemKey,
+    // Vanilla recipe & affinity-treat item keys (also used to render real 3D icons in visual Recipe Book!)
+    pub v_iron: ItemKey,
+    pub v_gold: ItemKey,
+    pub v_diamond: ItemKey,
+    pub v_amethyst: ItemKey,
+    pub v_red_dye: ItemKey,
+    pub v_redstone: ItemKey,
+    pub v_redstone_block: ItemKey,
+    pub v_lapis: ItemKey,
+    pub v_obsidian: ItemKey,
+    pub v_ender_pearl: ItemKey,
+    pub v_string: ItemKey,
+    pub v_leather: ItemKey,
+    pub v_sugar: ItemKey,
+    pub v_glass: ItemKey,
+    pub v_blaze_rod: ItemKey,
+    pub v_red_wool: ItemKey,
+    pub v_blue_wool: ItemKey,
+    pub v_paper: ItemKey,
+    pub v_book: ItemKey,
+    pub treat_beef: ItemKey,
+    pub treat_pork: ItemKey,
+    pub treat_chicken: ItemKey,
+    pub treat_salmon: ItemKey,
+    pub treat_cod: ItemKey,
+    pub treat_berries: ItemKey,
+    pub treat_apple: ItemKey,
     // Particles & Effects
     pub p_heart: ParticleKey,
     pub p_crit: ParticleKey,
@@ -84,6 +114,7 @@ pub fn init_keys_from_registrar(r: &mut dyn Registrar) {
         master_ball: r.item_key("poke_beasts:master_ball"),
         dark_ball: r.item_key("poke_beasts:dark_ball"),
         whistle: r.item_key("poke_beasts:beast_whistle"),
+        recipe_book: r.item_key("poke_beasts:recipe_book"),
         saddle: r.item_key("poke_beasts:beast_saddle"),
         xp_candy: r.item_key("poke_beasts:xp_candy"),
         healing_machine_item: r.item_key("poke_beasts:healing_machine"),
@@ -99,6 +130,32 @@ pub fn init_keys_from_registrar(r: &mut dyn Registrar) {
         alpha_chestplate: r.item_key("poke_beasts:alpha_chestplate"),
         alpha_leggings: r.item_key("poke_beasts:alpha_leggings"),
         alpha_boots: r.item_key("poke_beasts:alpha_boots"),
+        v_iron: r.item_key("minecraft:iron_ingot"),
+        v_gold: r.item_key("minecraft:gold_ingot"),
+        v_diamond: r.item_key("minecraft:diamond"),
+        v_amethyst: r.item_key("minecraft:amethyst_shard"),
+        v_red_dye: r.item_key("minecraft:red_dye"),
+        v_redstone: r.item_key("minecraft:redstone"),
+        v_redstone_block: r.item_key("minecraft:redstone_block"),
+        v_lapis: r.item_key("minecraft:lapis_lazuli"),
+        v_obsidian: r.item_key("minecraft:obsidian"),
+        v_ender_pearl: r.item_key("minecraft:ender_pearl"),
+        v_string: r.item_key("minecraft:string"),
+        v_leather: r.item_key("minecraft:leather"),
+        v_sugar: r.item_key("minecraft:sugar"),
+        v_glass: r.item_key("minecraft:glass"),
+        v_blaze_rod: r.item_key("minecraft:blaze_rod"),
+        v_red_wool: r.item_key("minecraft:red_wool"),
+        v_blue_wool: r.item_key("minecraft:blue_wool"),
+        v_paper: r.item_key("minecraft:paper"),
+        v_book: r.item_key("minecraft:book"),
+        treat_beef: r.item_key("minecraft:cooked_beef"),
+        treat_pork: r.item_key("minecraft:cooked_porkchop"),
+        treat_chicken: r.item_key("minecraft:cooked_chicken"),
+        treat_salmon: r.item_key("minecraft:cooked_salmon"),
+        treat_cod: r.item_key("minecraft:cooked_cod"),
+        treat_berries: r.item_key("minecraft:sweet_berries"),
+        treat_apple: r.item_key("minecraft:apple"),
         p_heart: r.particle_key("minecraft:heart"),
         p_crit: r.particle_key("minecraft:crit"),
         p_happy: r.particle_key("minecraft:happy_villager"),
@@ -170,6 +227,7 @@ struct WildMobMeta {
     alert_text: String,
     alert_until: u64,
     marked_until: u64, // Marked by Beast Blade (+25% beast damage)
+    is_boss: bool,     // Wandering Wild Alpha Boss!
 }
 
 #[derive(Clone)]
@@ -205,6 +263,8 @@ pub struct ServerState {
     pub active: HashMap<u32, ActiveBeast>,
     pub starters_given: HashSet<u128>,
     pub starters_loaded: bool,
+    pub v3_gifts_given: HashSet<u128>,
+    pub v3_gifts_loaded: bool,
     pub config: ServerConfig,
     pub config_loaded: bool,
     pub tick: u64,
@@ -309,31 +369,6 @@ fn load_bestiary_disk(host: &dyn ServerHost, uuid: u128) -> HashSet<String> {
 fn save_bestiary_disk(host: &dyn ServerHost, uuid: u128, set: &HashSet<String>) {
     let Some(p) = bestiary_path(uuid) else { return };
     let _ = host.data_files().write(&p, serialize_bestiary(set).as_bytes());
-}
-
-fn load_starters_disk(host: &dyn ServerHost) -> HashSet<u128> {
-    let mut set = HashSet::new();
-    if let Ok(p) = ConfigPath::new("starters.txt")
-        && let Ok(bytes) = host.data_files().read(&p)
-    {
-        for line in String::from_utf8_lossy(&bytes).lines() {
-            if let Ok(id) = u128::from_str_radix(line.trim(), 16) {
-                set.insert(id);
-            }
-        }
-    }
-    set
-}
-
-fn save_starters_disk(host: &dyn ServerHost, set: &HashSet<u128>) {
-    if let Ok(p) = ConfigPath::new("starters.txt") {
-        let body = set
-            .iter()
-            .map(|u| format!("{u:032x}"))
-            .collect::<Vec<_>>()
-            .join("\n");
-        let _ = host.data_files().write(&p, body.as_bytes());
-    }
 }
 
 fn ensure_player_loaded(host: &dyn ServerHost, st: &mut ServerState, uuid: u128) {
@@ -578,25 +613,104 @@ pub fn build_variant_nbt(variant: &str) -> Compound {
     nbt
 }
 
+fn send_sound_hint(host: &mut dyn ServerHost, player: PlayerRef, sound: &str, vol: f32, pitch: f32) {
+    let _ = player.send_payload(
+        host,
+        &PayloadId(PAYLOAD_S2C.into()),
+        PayloadBytes(encode_sound_hint(sound, vol, pitch)),
+    );
+}
+
+pub fn is_affinity_treat(keys: &ModKeys, item: ItemKey) -> bool {
+    item == keys.treat_beef
+        || item == keys.treat_pork
+        || item == keys.treat_chicken
+        || item == keys.treat_salmon
+        || item == keys.treat_cod
+        || item == keys.treat_berries
+        || item == keys.treat_apple
+}
+
+const ALL_RECIPE_IDS: &[&str] = &[
+    "poke_beasts:capture_ball",
+    "poke_beasts:great_ball",
+    "poke_beasts:dark_ball",
+    "poke_beasts:master_ball",
+    "poke_beasts:beast_whistle",
+    "poke_beasts:recipe_book",
+    "poke_beasts:beast_saddle",
+    "poke_beasts:xp_candy",
+    "poke_beasts:healing_machine",
+    "poke_beasts:beast_blade",
+    "poke_beasts:tamer_whip",
+    "poke_beasts:astral_staff",
+    "poke_beasts:trainer_cap",
+    "poke_beasts:trainer_jacket",
+    "poke_beasts:trainer_pants",
+    "poke_beasts:trainer_boots",
+    "poke_beasts:alpha_crown",
+    "poke_beasts:alpha_chestplate",
+    "poke_beasts:alpha_leggings",
+    "poke_beasts:alpha_boots",
+];
+
+fn load_uuid_set_disk(host: &dyn ServerHost, filename: &str) -> HashSet<u128> {
+    let mut set = HashSet::new();
+    if let Ok(p) = ConfigPath::new(filename)
+        && let Ok(bytes) = host.data_files().read(&p)
+    {
+        for line in String::from_utf8_lossy(&bytes).lines() {
+            if let Ok(u) = u128::from_str_radix(line.trim(), 16) {
+                set.insert(u);
+            }
+        }
+    }
+    set
+}
+
+fn save_uuid_set_disk(host: &dyn ServerHost, filename: &str, set: &HashSet<u128>) {
+    if let Ok(p) = ConfigPath::new(filename) {
+        let mut body = String::new();
+        for u in set {
+            body.push_str(&format!("{u:032x}\n"));
+        }
+        let _ = host.data_files().write(&p, body.as_bytes());
+    }
+}
+
 // === Lifecycle Hooks ===
 pub fn on_player_logged_in(host: &mut dyn ServerHost, uuid: u128) {
     let _ = ensure_config_loaded(host);
     let Some(keys) = KEYS.get().copied() else { return };
     let Some(player) = host.player(uuid) else { return };
 
-    let need_starter = {
+    // Always unlock all 20 mod recipes in Minecraft's green crafting-table Recipe Book!
+    let _ = player.award_recipes(host, ALL_RECIPE_IDS);
+
+    let (need_starter, need_v3_gift) = {
         let mut st = state().lock().unwrap();
         if !st.starters_loaded {
-            st.starters_given = load_starters_disk(host);
+            st.starters_given = load_uuid_set_disk(host, "starters.txt");
             st.starters_loaded = true;
         }
+        if !st.v3_gifts_loaded {
+            st.v3_gifts_given = load_uuid_set_disk(host, "v3_gifts.txt");
+            st.v3_gifts_loaded = true;
+        }
         ensure_player_loaded(host, &mut st, uuid);
-        if st.starters_given.insert(uuid) {
-            save_starters_disk(host, &st.starters_given);
+        let starter = if st.starters_given.insert(uuid) {
+            save_uuid_set_disk(host, "starters.txt", &st.starters_given);
             true
         } else {
             false
-        }
+        };
+        let gift = if st.v3_gifts_given.insert(uuid) {
+            save_uuid_set_disk(host, "v3_gifts.txt", &st.v3_gifts_given);
+            true
+        } else {
+            false
+        };
+        (starter, gift)
     };
 
     if need_starter {
@@ -606,11 +720,14 @@ pub fn on_player_logged_in(host: &mut dyn ServerHost, uuid: u128) {
         give_stack(host, player, keys.master_ball, 1);
         give_stack(host, player, keys.whistle, 1);
         give_stack(host, player, keys.saddle, 1);
+    }
+    if need_v3_gift {
+        give_stack(host, player, keys.recipe_book, 1);
         give_stack(host, player, keys.healing_machine_item, 1);
         let _ = player.tell(
             host,
             Text::literal(
-                "§b[PokeBeasts v2.0] §f¡Recibiste tu kit inicial! Lanza Esferas para atrapar animales/monstruos, coloca tu §eMáquina de Curación§f, pulsa §e[R]§f para el menú 3D, §e[G]§f sacar, §e[V]§f atacar, §e[B]§f habilidad y §e[M]§f montar/volar.",
+                "§b[PokeBeasts v3.0] §f¡Recibiste tu §eLibro de Recetas§f y una §aMáquina de Curación§f para tu casa! Todas las recetas se desbloquearon también en tu mesa de crafteo. Pulsa §e[R]§f para el menú Smash Ultimate.",
             ),
         );
     }
@@ -713,25 +830,39 @@ pub fn begin_capture_attempt(
     let buffs = compute_trainer_buffs(host, player);
     let chance = compute_catch_chance(info, hp, max_hp, ball_kind, is_night, buffs.catch_bonus);
 
-    if let Some(pos) = target.position(host)
-        && let Some(level) = target.level(host)
-    {
+    let pos = target.position(host).unwrap_or([0.0; 3]);
+    let ball_particle = match ball_kind {
+        1 => keys.p_snow,
+        2 => keys.p_happy,
+        3 => keys.p_witch,
+        _ => keys.p_flame,
+    };
+    if let Some(level) = target.level(host) {
         let _ = level.send_particles(
             host,
-            &ParticleOptions::simple(keys.p_end_rod),
+            &ParticleOptions::simple(ball_particle),
             None,
-            [pos[0], pos[1] + 0.8, pos[2]],
-            [0.45, 0.45, 0.45],
-            0.07,
+            [pos[0], pos[1] + 0.85, pos[2]],
+            [0.5, 0.5, 0.5],
+            0.08,
             18,
         );
     }
-    let _ = player.play_sound(
+    send_sound_hint(host, player, "poke_beasts:fx.capture_shake", 0.9, 1.0);
+    let _ = player.send_payload(
         host,
-        "minecraft:block.note_block.hat",
-        SoundSource::Players,
-        0.9,
-        1.1,
+        &PayloadId(PAYLOAD_S2C.into()),
+        PayloadBytes(encode_capture_cinematic(&CaptureCinematicPacket {
+            entity_id: target.id(),
+            pos,
+            target_kind: info.id.to_owned(),
+            target_name: info.name.to_owned(),
+            ball_kind,
+            stage: 0,
+            shakes: 0,
+            slot_or_pc: 0,
+            shiny: false,
+        })),
     );
     let _ = player.action_bar(
         host,
@@ -742,7 +873,7 @@ pub fn begin_capture_attempt(
         )),
     );
 
-    // Pause mob briefly during the 3 shakes!
+    // Pause mob during cinematic 3-shake sequence!
     let _ = MobRef::new(target).set_no_ai(host, true);
 
     let mut st = state().lock().unwrap();
@@ -754,7 +885,7 @@ pub fn begin_capture_attempt(
         ball_kind,
         chance,
         shakes_done: 0,
-        next_shake_tick: now + 9,
+        next_shake_tick: now + 11,
     });
     true
 }
@@ -787,50 +918,68 @@ fn process_pending_captures(host: &mut dyn ServerHost) {
         }
         let pos = cap.target.position(host).unwrap_or([0.0; 3]);
         let level_opt = cap.target.level(host);
+        let kind_str_peek = cap.target.kind(host).map(|k| k.id(host)).unwrap_or_default();
+        let sp_name_peek = find_species(&kind_str_peek).map_or("Criatura", |s| s.name);
+
+        let ball_particle = match cap.ball_kind {
+            1 => keys.p_snow,
+            2 => keys.p_happy,
+            3 => keys.p_witch,
+            _ => keys.p_flame,
+        };
 
         if cap.shakes_done < 3 {
-            // Shake tick!
+            // Shake tick with colored pulse & cinematic sync!
             cap.shakes_done += 1;
-            let pitch = 0.85 + f32::from(cap.shakes_done) * 0.18;
-            let _ = player.play_sound(
-                host,
-                "minecraft:block.amethyst_block.step",
-                SoundSource::Players,
-                0.9,
-                pitch,
-            );
+            let pitch = 0.90 + f32::from(cap.shakes_done) * 0.16;
+            send_sound_hint(host, player, "poke_beasts:fx.capture_shake", 0.9, pitch);
             if let Some(level) = level_opt {
                 let _ = level.send_particles(
                     host,
-                    &ParticleOptions::simple(keys.p_end_rod),
+                    &ParticleOptions::simple(ball_particle),
                     None,
                     [pos[0], pos[1] + 0.9, pos[2]],
-                    [0.35, 0.35, 0.35],
-                    0.05,
-                    10,
+                    [0.42, 0.35, 0.42],
+                    0.06,
+                    12,
                 );
             }
-            let dots = "●".repeat(usize::from(cap.shakes_done));
-            let _ = player.action_bar(host, Text::literal(format!("§e{dots} Sacudida {}/3...", cap.shakes_done)));
-            cap.next_shake_tick = now + 9;
+            let _ = player.send_payload(
+                host,
+                &PayloadId(PAYLOAD_S2C.into()),
+                PayloadBytes(encode_capture_cinematic(&CaptureCinematicPacket {
+                    entity_id: cap.target_id,
+                    pos,
+                    target_kind: kind_str_peek,
+                    target_name: sp_name_peek.to_owned(),
+                    ball_kind: cap.ball_kind,
+                    stage: 0,
+                    shakes: cap.shakes_done,
+                    slot_or_pc: 0,
+                    shiny: false,
+                })),
+            );
+            cap.next_shake_tick = now + 11;
             state().lock().unwrap().pending_captures.push(cap);
             continue;
         }
 
         // Final resolution after 3 shakes!
-        let (roll, shiny_roll, nat_roll, wild_lv, shiny_cfg) = {
+        let (roll, shiny_roll, nat_roll, wild_lv, was_boss, shiny_cfg) = {
             let mut st = state().lock().unwrap();
-            let wlv = st.wild_mobs.get(&cap.target_id).map_or(1, |m| m.level);
+            let (wlv, boss) = st
+                .wild_mobs
+                .get(&cap.target_id)
+                .map_or((1, false), |m| (m.level, m.is_boss));
             let r = rand_f32(&mut st);
             let sr = rand_f32(&mut st);
             let nr = (next_rand(&mut st) % 6) as u8;
             let sc = st.config.shiny_chance;
-            (r, sr, nr, wlv, sc)
+            (r, sr, nr, wlv, boss, sc)
         };
 
         let success = cap.ball_kind == 2 || roll <= cap.chance;
         if !success {
-            // Escaped!
             let _ = MobRef::new(cap.target).set_no_ai(host, false);
             if let Some(level) = level_opt {
                 let _ = level.send_particles(
@@ -838,21 +987,30 @@ fn process_pending_captures(host: &mut dyn ServerHost) {
                     &ParticleOptions::simple(keys.p_cloud),
                     None,
                     [pos[0], pos[1] + 0.8, pos[2]],
-                    [0.45, 0.45, 0.45],
-                    0.08,
-                    16,
+                    [0.5, 0.5, 0.5],
+                    0.09,
+                    18,
                 );
             }
-            let _ = player.play_sound(
+            let _ = player.play_sound(host, "minecraft:entity.item.break", SoundSource::Players, 0.85, 0.8);
+            let _ = player.send_payload(
                 host,
-                "minecraft:entity.item.break",
-                SoundSource::Players,
-                0.85,
-                0.8,
+                &PayloadId(PAYLOAD_S2C.into()),
+                PayloadBytes(encode_capture_cinematic(&CaptureCinematicPacket {
+                    entity_id: cap.target_id,
+                    pos,
+                    target_kind: kind_str_peek,
+                    target_name: sp_name_peek.to_owned(),
+                    ball_kind: cap.ball_kind,
+                    stage: 3,
+                    shakes: 3,
+                    slot_or_pc: 0,
+                    shiny: false,
+                })),
             );
             let _ = player.action_bar(
                 host,
-                Text::literal("§c¡Se escapó de la Esfera! Debilítalo más (Látigo de Domador) o usa Super/Oscura."),
+                Text::literal("§c¡Se escapó! Debilítalo más con el Látigo de Domador o usa Super/Oscura."),
             );
             continue;
         }
@@ -873,14 +1031,15 @@ fn process_pending_captures(host: &mut dyn ServerHost) {
             .map(|n| extract_variant_string(&n))
             .unwrap_or_default();
         let cur_hp = LivingRef::new(cap.target).health(host).unwrap_or(info.base_hp);
-        let shiny = shiny_roll < shiny_cfg;
+        // Wild Alpha Bosses have boosted Shiny chance (35%) and keep high level!
+        let shiny = shiny_roll < if was_boss { 0.35 } else { shiny_cfg };
         let nature = Nature::from_u8(nat_roll);
         let mut entry = BeastEntry::from_species(info, cur_hp, wild_lv.min(35), shiny, nature, variant);
         if cap.ball_kind == 1 || cap.ball_kind == 2 {
             entry.hp = entry.max_hp;
         }
 
-        let (stored_where, party_snap, pc_snap, best_snap) = {
+        let (stored_where, slot_num, party_snap, pc_snap, best_snap) = {
             let mut st = state().lock().unwrap();
             ensure_player_loaded(host, &mut st, cap.player);
             st.wild_mobs.remove(&cap.target_id);
@@ -891,14 +1050,16 @@ fn process_pending_captures(host: &mut dyn ServerHost) {
             let party = st.parties.entry(cap.player).or_default();
             if party.len() < MAX_PARTY {
                 party.push(entry.clone());
-                (1u8, Some(party.clone()), None, best_s)
+                let idx = party.len() as u8;
+                (1u8, idx, Some(party.clone()), None, best_s)
             } else {
                 let pc = st.pcs.entry(cap.player).or_default();
                 if pc.len() < MAX_PC {
                     pc.push(entry.clone());
-                    (2u8, None, Some(pc.clone()), best_s)
+                    let idx = pc.len() as u8;
+                    (2u8, idx, None, Some(pc.clone()), best_s)
                 } else {
-                    (0u8, None, None, best_s)
+                    (0u8, 0u8, None, None, best_s)
                 }
             }
         };
@@ -924,46 +1085,64 @@ fn process_pending_captures(host: &mut dyn ServerHost) {
                 &ParticleOptions::simple(keys.p_heart),
                 None,
                 [pos[0], pos[1] + 0.9, pos[2]],
-                [0.55, 0.55, 0.55],
-                0.06,
-                20,
+                [0.65, 0.65, 0.65],
+                0.08,
+                22,
             );
             let _ = level.send_particles(
                 host,
                 &ParticleOptions::simple(if shiny { keys.p_happy } else { keys.p_end_rod }),
                 None,
                 [pos[0], pos[1] + 1.0, pos[2]],
-                [0.65, 0.65, 0.65],
-                0.09,
-                26,
+                [0.85, 0.85, 0.85],
+                0.12,
+                30,
             );
         }
-        let _ = player.play_sound(
+        send_sound_hint(
             host,
-            "minecraft:block.amethyst_block.chime",
-            SoundSource::Players,
+            player,
+            if stored_where == 2 {
+                "poke_beasts:fx.capture_pc"
+            } else {
+                "poke_beasts:fx.capture_success"
+            },
             1.0,
-            if shiny { 1.6 } else { 1.3 },
+            if shiny { 1.12 } else { 1.0 },
         );
-        let _ = player.play_sound(
+        let _ = player.send_payload(
             host,
-            "minecraft:entity.player.levelup",
-            SoundSource::Players,
-            0.85,
-            1.35,
+            &PayloadId(PAYLOAD_S2C.into()),
+            PayloadBytes(encode_capture_cinematic(&CaptureCinematicPacket {
+                entity_id: cap.target_id,
+                pos,
+                target_kind: entry.kind.clone(),
+                target_name: entry.name.clone(),
+                ball_kind: cap.ball_kind,
+                stage: stored_where,
+                shakes: 3,
+                slot_or_pc: slot_num,
+                shiny,
+            })),
         );
         let shiny_tag = if shiny { "★ SHINY " } else { "" };
         let dest = if stored_where == 1 {
-            "tu Equipo"
+            format!("Equipo #{slot_num}")
         } else {
-            "la Caja PC"
+            format!("CAJA PC #{slot_num} (Equipo 6/6 lleno)")
         };
         send_toast(
             host,
             player,
-            if shiny { 0xFFFF_D700 } else { 0xFF4A_DE80 },
+            if shiny {
+                0xFFFF_D700
+            } else if stored_where == 2 {
+                0xFF38_BDF8
+            } else {
+                0xFF4A_DE80
+            },
             &format!("¡{shiny_tag}{} CAPTURADO!", entry.name),
-            &format!("Nv.{} · {} · Enviado a {}", entry.level, entry.nature.label(), dest),
+            &format!("Nv.{} · {} · -> {}", entry.level, entry.nature.label(), dest),
         );
         sync_player(host, player);
     }
@@ -1372,12 +1551,12 @@ fn trigger_special_ability(host: &mut dyn ServerHost, player: PlayerRef, slot: u
     sync_player(host, player);
 }
 
-// === Mounting & Flight Steering ===
+// === Mounting & Flight Steering (100% Player Control: No AI wandering, always faces aim!) ===
 fn toggle_mount(host: &mut dyn ServerHost, player: PlayerRef, slot: usize) {
     let uuid = player.uuid();
     let p_ent = player.entity();
 
-    // If currently riding one of our beasts, dismount cleanly!
+    // If currently riding one of our beasts, dismount cleanly and restore AI!
     if let Some(veh) = p_ent.vehicle(host) {
         let was_ours = {
             let mut st = state().lock().unwrap();
@@ -1390,6 +1569,7 @@ fn toggle_mount(host: &mut dyn ServerHost, player: PlayerRef, slot: usize) {
         };
         let _ = p_ent.stop_riding(host);
         if was_ours {
+            let _ = MobRef::new(veh).set_no_ai(host, false);
             let _ = veh.set_no_gravity(host, false);
             let _ = player.action_bar(host, Text::literal("§bTe bajaste de tu compañero."));
             sync_player(host, player);
@@ -1414,6 +1594,16 @@ fn toggle_mount(host: &mut dyn ServerHost, player: PlayerRef, slot: usize) {
     };
 
     if p_ent.start_riding(host, ent, true) {
+        // Lock vanilla mob AI completely so it NEVER wanders or turns on its own!
+        let mob = MobRef::new(ent);
+        let _ = mob.stop(host);
+        let _ = mob.set_target(host, None);
+        let _ = mob.set_brain_target(host, None);
+        let _ = mob.set_no_ai(host, true);
+        if let Some(rot) = p_ent.rotation(host) {
+            let _ = ent.set_rotation(host, rot[0], rot[1].clamp(-40.0, 40.0));
+        }
+
         let mount_kind = {
             let mut st = state().lock().unwrap();
             if let Some(a) = st.active.get_mut(&ent.id()) {
@@ -1424,21 +1614,22 @@ fn toggle_mount(host: &mut dyn ServerHost, player: PlayerRef, slot: usize) {
                 .and_then(|p| p.get(slot))
                 .map_or(MountKind::Ground, BeastEntry::mount_kind)
         };
+        send_sound_hint(host, player, "poke_beasts:fx.smash_deploy", 0.75, 1.15);
         if mount_kind == MountKind::Flying {
             let _ = ent.set_no_gravity(host, true);
             let _ = player.action_bar(
                 host,
-                Text::literal("§b✈ Montura Voladora: WASD mover · [ESPACIO] subir · [SHIFT] bajar · [M] desmontar"),
+                Text::literal("§b✈ Vuelo Total: WASD volar · [ESPACIO] subir · [SHIFT] bajar · [B] habilidad · [M] desmontar"),
             );
         } else if mount_kind == MountKind::Aquatic {
             let _ = player.action_bar(
                 host,
-                Text::literal("§3🌊 Montura Acuática: WASD nadar/correr · [ESPACIO] subir/saltar · [M] desmontar"),
+                Text::literal("§3🌊 Control Acuático: WASD nadar/correr · [ESPACIO] subir · [SHIFT] bucear · [B] habilidad · [M] bajar"),
             );
         } else {
             let _ = player.action_bar(
                 host,
-                Text::literal("§a⚡ Montura Veloz: WASD correr · [CTRL] turbo · [ESPACIO] saltar · [M] desmontar"),
+                Text::literal("§a⚡ Control Total: WASD dirigir · [CTRL] turbo · [ESPACIO] saltar · [B] habilidad · [M] desmontar"),
             );
         }
         sync_player(host, player);
@@ -1465,13 +1656,19 @@ fn handle_mount_input(host: &mut dyn ServerHost, player: PlayerRef, flags: u8, y
         )
     };
 
+    // Keep AI locked & force body + head to ALWAYS look exactly where the rider aims!
+    let mob = MobRef::new(veh);
+    let _ = mob.set_no_ai(host, true);
+    let clamped_pitch = pitch.clamp(-42.0, 42.0);
+    let _ = veh.set_rotation(host, yaw, clamped_pitch);
+
     let buffs = compute_trainer_buffs(host, player);
-    let sprint_mult = if (flags & MFLAG_SPRINT) != 0 { 1.38 } else { 1.0 };
+    let sprint_mult = if (flags & MFLAG_SPRINT) != 0 { 1.42 } else { 1.0 };
     let base_spd = match mount_kind {
-        MountKind::Flying => 0.72,
-        MountKind::FastGround => 0.64,
-        MountKind::Aquatic => 0.62,
-        MountKind::Ground => 0.50,
+        MountKind::Flying => 0.78,
+        MountKind::FastGround => 0.68,
+        MountKind::Aquatic => 0.66,
+        MountKind::Ground => 0.54,
     };
     let spd = f64::from(base_spd * buffs.speed_mult * nat_spd * sprint_mult);
 
@@ -1481,6 +1678,15 @@ fn handle_mount_input(host: &mut dyn ServerHost, player: PlayerRef, flags: u8, y
     let right_x = -fwd_z;
     let right_z = fwd_x;
 
+    if let Some(vp) = veh.position(host) {
+        let look_pt = [
+            vp[0] + fwd_x * 12.0,
+            vp[1] + 1.2 - f64::from(clamped_pitch).to_radians().sin() * 10.0,
+            vp[2] + fwd_z * 12.0,
+        ];
+        let _ = mob.look_at(host, look_pt);
+    }
+
     let mut mx = 0.0f64;
     let mut mz = 0.0f64;
     if (flags & MFLAG_FWD) != 0 {
@@ -1488,8 +1694,8 @@ fn handle_mount_input(host: &mut dyn ServerHost, player: PlayerRef, flags: u8, y
         mz += fwd_z;
     }
     if (flags & MFLAG_BACK) != 0 {
-        mx -= fwd_x * 0.6;
-        mz -= fwd_z * 0.6;
+        mx -= fwd_x * 0.65;
+        mz -= fwd_z * 0.65;
     }
     if (flags & MFLAG_LEFT) != 0 {
         mx -= right_x * 0.75;
@@ -1503,22 +1709,44 @@ fn handle_mount_input(host: &mut dyn ServerHost, player: PlayerRef, flags: u8, y
     if len > 0.01 {
         mx = (mx / len) * spd;
         mz = (mz / len) * spd;
+    } else {
+        mx = 0.0;
+        mz = 0.0;
     }
 
     let cur_vel = veh.velocity(host).unwrap_or([0.0; 3]);
     let in_water = veh.is_in_water(host).unwrap_or(false);
     let on_ground = veh.on_ground(host).unwrap_or(false);
 
+    // Smooth 1-block auto-step on ground so riding up hills never gets stuck!
+    let mut auto_step = false;
+    if len > 0.01
+        && on_ground
+        && mount_kind != MountKind::Flying
+        && let Some(vp) = veh.position(host)
+        && let Some(vlvl) = veh.level(host)
+    {
+        let nx = (vp[0] + (mx / spd) * 1.15).floor() as i32;
+        let ny = vp[1].floor() as i32;
+        let nz = (vp[2] + (mz / spd) * 1.15).floor() as i32;
+        let front = vlvl.block_state(host, [nx, ny, nz]).map(|s| s.block().id(host));
+        let above = vlvl.block_state(host, [nx, ny + 1, nz]).map(|s| s.block().id(host));
+        let front_solid = !matches!(front.as_deref(), None | Some("minecraft:air" | "minecraft:cave_air" | "minecraft:water" | "minecraft:short_grass" | "minecraft:tall_grass" | "minecraft:snow"));
+        let above_open = matches!(above.as_deref(), Some("minecraft:air" | "minecraft:cave_air" | "minecraft:short_grass" | "minecraft:snow"));
+        if front_solid && above_open {
+            auto_step = true;
+        }
+    }
+
     let vy = match mount_kind {
         MountKind::Flying => {
             let _ = veh.set_no_gravity(host, true);
             if (flags & MFLAG_JUMP) != 0 {
-                0.48 * f64::from(buffs.speed_mult)
+                0.52 * f64::from(buffs.speed_mult)
             } else if (flags & MFLAG_SNEAK) != 0 {
-                -0.45 * f64::from(buffs.speed_mult)
+                -0.48 * f64::from(buffs.speed_mult)
             } else if len > 0.01 {
-                // Gentle pitch steering while flying forward!
-                (-f64::from(pitch).to_radians().sin() * spd * 0.65).clamp(-0.4, 0.4)
+                (-f64::from(pitch).to_radians().sin() * spd * 0.72).clamp(-0.45, 0.45)
             } else {
                 0.0
             }
@@ -1526,9 +1754,9 @@ fn handle_mount_input(host: &mut dyn ServerHost, player: PlayerRef, flags: u8, y
         MountKind::Aquatic if in_water => {
             let _ = veh.set_no_gravity(host, false);
             if (flags & MFLAG_JUMP) != 0 {
-                0.35
+                0.38
             } else if (flags & MFLAG_SNEAK) != 0 {
-                -0.30
+                -0.34
             } else {
                 0.02
             }
@@ -1537,13 +1765,16 @@ fn handle_mount_input(host: &mut dyn ServerHost, player: PlayerRef, flags: u8, y
             let _ = veh.set_no_gravity(host, false);
             if (flags & MFLAG_JUMP) != 0 && (on_ground || in_water) {
                 0.62
+            } else if auto_step {
+                0.46
+            } else if on_ground {
+                cur_vel[1].min(0.0)
             } else {
-                cur_vel[1]
+                (cur_vel[1] - 0.08).max(-1.6)
             }
         }
     };
 
-    let _ = veh.set_rotation(host, yaw, pitch * 0.5);
     let _ = veh.set_velocity(host, [mx, vy, mz]);
 }
 
@@ -1615,6 +1846,18 @@ fn process_healing_machines(host: &mut dyn ServerHost) {
         let elapsed = now.saturating_sub(sess.start_tick);
         let pct = ((elapsed * 100) / sess.duration).min(100) as u8;
 
+        // Visible glowing vertical light pillar around the Healing Machine for all players!
+        if elapsed.is_multiple_of(5)
+            && let Some(level) = host.level(&sess.dimension)
+        {
+            let bx = f64::from(sess.block_pos[0]) + 0.5;
+            let by = f64::from(sess.block_pos[1]) + 1.05;
+            let bz = f64::from(sess.block_pos[2]) + 0.5;
+            for h_step in 0..4 {
+                let y = by + f64::from(h_step) * 0.55;
+                let _ = level.send_particles(host, &ParticleOptions::simple(keys.p_end_rod), None, [bx, y, bz], [0.22, 0.1, 0.22], 0.02, 2);
+            }
+        }
         // Play iconic 5-note Pokémon Center rising chime!
         if matches!(elapsed, 10 | 20 | 30 | 42 | 56) {
             let pitch = match elapsed {
@@ -1628,11 +1871,11 @@ fn process_healing_machines(host: &mut dyn ServerHost) {
             if let Some(level) = host.level(&sess.dimension) {
                 let p = [
                     f64::from(sess.block_pos[0]) + 0.5,
-                    f64::from(sess.block_pos[1]) + 1.15,
+                    f64::from(sess.block_pos[1]) + 1.25,
                     f64::from(sess.block_pos[2]) + 0.5,
                 ];
-                let _ = level.send_particles(host, &ParticleOptions::simple(keys.p_heart), None, p, [0.35, 0.25, 0.35], 0.05, 8);
-                let _ = level.send_particles(host, &ParticleOptions::simple(keys.p_happy), None, p, [0.4, 0.25, 0.4], 0.05, 8);
+                let _ = level.send_particles(host, &ParticleOptions::simple(keys.p_heart), None, p, [0.4, 0.35, 0.4], 0.05, 8);
+                let _ = level.send_particles(host, &ParticleOptions::simple(keys.p_happy), None, p, [0.45, 0.35, 0.45], 0.05, 8);
             }
         }
 
@@ -2098,6 +2341,8 @@ pub fn handle_c2s_payload(host: &mut dyn ServerHost, player: PlayerRef, data: &[
                             p1_name: chal_name.clone(),
                             p2_name: my_name.clone(),
                         });
+                        let b1_info = st.parties.get(&chal_id).and_then(|p| p.get(sl2)).cloned();
+                        let b2_info = st.parties.get(&uuid).and_then(|p| p.get(sl1)).cloned();
                         if let Some(a1) = st.active.get_mut(&ent1.id()) {
                             a1.forced_target = Some(ent2);
                         }
@@ -2105,8 +2350,18 @@ pub fn handle_c2s_payload(host: &mut dyn ServerHost, player: PlayerRef, data: &[
                             a2.forced_target = Some(ent1);
                         }
                         drop(st);
-                        send_toast(host, player, 0xFFFF_5C6C, "⚔ ¡COMIENZA EL DUELO 1v1!", &format!("{chal_name} vs {my_name}"));
-                        send_toast(host, chal_p, 0xFFFF_5C6C, "⚔ ¡COMIENZA EL DUELO 1v1!", &format!("{chal_name} vs {my_name}"));
+                        let vs_bytes = encode_vs_banner(&VsBannerPacket {
+                            left_player: chal_name.clone(),
+                            left_kind: b1_info.as_ref().map_or_else(String::new, |b| b.kind.clone()),
+                            left_beast: b1_info.as_ref().map_or_else(|| "Bestia".into(), |b| b.name.clone()),
+                            right_player: my_name.clone(),
+                            right_kind: b2_info.as_ref().map_or_else(String::new, |b| b.kind.clone()),
+                            right_beast: b2_info.as_ref().map_or_else(|| "Bestia".into(), |b| b.name.clone()),
+                        });
+                        let _ = player.send_payload(host, &PayloadId(PAYLOAD_S2C.into()), PayloadBytes(vs_bytes.clone()));
+                        let _ = chal_p.send_payload(host, &PayloadId(PAYLOAD_S2C.into()), PayloadBytes(vs_bytes));
+                        send_sound_hint(host, player, "poke_beasts:fx.smash_vs", 0.95, 1.0);
+                        send_sound_hint(host, chal_p, "poke_beasts:fx.smash_vs", 0.95, 1.0);
                         sync_player(host, player);
                         sync_player(host, chal_p);
                     }
@@ -2118,6 +2373,27 @@ pub fn handle_c2s_payload(host: &mut dyn ServerHost, player: PlayerRef, data: &[
         OP_DECLINE_DUEL => {
             state().lock().unwrap().pending_duels.remove(&uuid);
             sync_player(host, player);
+        }
+        OP_TAG_SWAP => {
+            if let Some(&target_slot) = data.get(1) {
+                let target_slot = usize::from(target_slot);
+                // Instant Smash Tag-Swap: recall currently active beast & immediately deploy target slot!
+                let cur_active = state()
+                    .lock()
+                    .unwrap()
+                    .active
+                    .values()
+                    .find(|a| a.owner == uuid)
+                    .map(|a| a.slot);
+                if let Some(cur_sl) = cur_active {
+                    if cur_sl != target_slot {
+                        deploy_or_recall(host, player, cur_sl, false);
+                        if deploy_or_recall(host, player, target_slot, true).is_some() {
+                            send_sound_hint(host, player, "poke_beasts:fx.smash_deploy", 0.9, 1.08);
+                        }
+                    }
+                }
+            }
         }
         _ => {}
     }
@@ -2213,6 +2489,35 @@ pub fn on_right_click_custom_item(host: &mut dyn ServerHost, player: PlayerRef, 
         return true;
     }
 
+    // Affinity Treats (cooked meat/fish/berries/apple): temporary Speed + Strength morale boost (NO HP healing!)
+    if is_affinity_treat(&keys, item) {
+        let active_ent = state()
+            .lock()
+            .unwrap()
+            .active
+            .values()
+            .find(|a| a.owner == uuid)
+            .map(|a| a.entity);
+        if let Some(ent) = active_ent {
+            consume_one_item(host, player, item);
+            let liv = LivingRef::new(ent);
+            if let Some(spd) = keys.e_speed {
+                let _ = liv.add_effect(host, &ActiveEffect::new(spd, 400, 0, false, true, true));
+            }
+            if let Some(str_eff) = keys.e_strength {
+                let _ = liv.add_effect(host, &ActiveEffect::new(str_eff, 400, 0, false, true, true));
+            }
+            if let Some(bp) = ent.position(host)
+                && let Some(lvl) = ent.level(host)
+            {
+                let _ = lvl.send_particles(host, &ParticleOptions::simple(keys.p_heart), None, [bp[0], bp[1] + 1.0, bp[2]], [0.45, 0.4, 0.45], 0.05, 10);
+            }
+            let _ = player.play_sound(host, "minecraft:entity.generic.eat", SoundSource::Players, 0.85, 1.15);
+            let _ = player.action_bar(host, Text::literal("§d♥ ¡Golosina de afinidad! Velocidad y Fuerza +20s (la vida solo se cura en la Máquina)."));
+            return true;
+        }
+    }
+
     false
 }
 
@@ -2266,6 +2571,7 @@ pub fn on_attack_entity(host: &mut dyn ServerHost, target_id: u32) -> bool {
             alert_text: String::new(),
             alert_until: 0,
             marked_until: 0,
+            is_boss: false,
         });
         entry.marked_until = now + 200;
         let _ = player.action_bar(host, Text::literal("§b✦ Objetivo marcado por Espada Alfa (+25% daño de Bestias)"));
@@ -2373,6 +2679,7 @@ pub fn on_living_death(host: &mut dyn ServerHost, entity_id: u32) -> bool {
 
     save_list_disk(host, party_path(act.owner), &snap);
     if let Some(owner_p) = host.player(act.owner) {
+        send_sound_hint(host, owner_p, "poke_beasts:fx.smash_ko", 0.9, 1.0);
         send_toast(
             host,
             owner_p,
@@ -2385,14 +2692,42 @@ pub fn on_living_death(host: &mut dyn ServerHost, entity_id: u32) -> bool {
     if let Some((win_id, win_name, _)) = duel_winner
         && let Some(wp) = host.player(win_id)
     {
-        send_toast(host, wp, 0xFFFF_D700, "🏆 ¡GANASTE EL DUELO!", &format!("¡Victoria para {win_name}!"));
+        send_toast(host, wp, 0xFFFF_D700, "★ ¡GANASTE EL DUELO!", &format!("¡Victoria para {win_name}!"));
         sync_player(host, wp);
     }
     true
 }
 
-// === Nightfall Cinematic Trigger ===
+fn find_weapon_hotbar_slot(host: &dyn ServerHost, keys: &ModKeys, player: PlayerRef) -> (Option<usize>, Option<usize>) {
+    let mut weapon_slot = None;
+    let mut occupied = [false; 9];
+    if let Some(slots) = player.inventory_slots(host) {
+        for (slot_idx, stack) in slots {
+            if slot_idx < 9 {
+                let s = slot_idx as usize;
+                occupied[s] = true;
+                let it = stack.item();
+                let id_str = it.id(host);
+                let is_weapon = it == keys.beast_blade
+                    || it == keys.tamer_whip
+                    || it == keys.astral_staff
+                    || id_str.ends_with("_sword")
+                    || id_str.ends_with("_axe")
+                    || id_str == "minecraft:trident"
+                    || id_str == "minecraft:mace";
+                if is_weapon && weapon_slot.is_none() {
+                    weapon_slot = Some(s);
+                }
+            }
+        }
+    }
+    let empty_slot = occupied.iter().position(|&o| !o);
+    (weapon_slot, empty_slot)
+}
+
+// === Nightfall Cinematic Trigger (Heroic Companion Mode + Scared / No-Beast Huddle Mode!) ===
 fn check_nightfall_cinematic(host: &mut dyn ServerHost, level: LevelRef) {
+    let Some(keys) = KEYS.get().copied() else { return };
     let cfg = ensure_config_loaded(host);
     if !cfg.nightfall_cinematic {
         return;
@@ -2400,7 +2735,6 @@ fn check_nightfall_cinematic(host: &mut dyn ServerHost, level: LevelRef) {
     let Some(day_time) = level.day_time(host) else { return };
     let day = day_time / 24000;
     let time_of_day = day_time % 24000;
-    // Trigger once per night when dusk crosses 13000..13600!
     if !(13000..=13600).contains(&time_of_day) {
         return;
     }
@@ -2417,11 +2751,30 @@ fn check_nightfall_cinematic(host: &mut dyn ServerHost, level: LevelRef) {
         return;
     }
 
+    // Collect positions of all online players to detect players together (within 24 blocks) for huddle!
+    let positions: Vec<(u128, [f64; 3])> = players
+        .iter()
+        .filter_map(|p| Some((p.uuid(), p.entity().position(host)?)))
+        .collect();
+
     let mut summaries = Vec::new();
+    let mut any_has_beast = false;
+    let mut any_scared = false;
+
     for p in &players {
         let uuid = p.uuid();
         let pname = p.name(host).unwrap_or_else(|| "Entrenador".into());
-        // Deploy lead conscious beast in DEFENDER mode!
+        let p_ent = p.entity();
+        let p_pos = p_ent.position(host).unwrap_or([0.0; 3]);
+
+        // Check if another player is nearby (<= 24 blocks) -> huddle together if scared or grouped!
+        let nearest_peer = positions
+            .iter()
+            .filter(|(u, _)| *u != uuid)
+            .map(|(_, pos)| (dist_sq(p_pos, *pos), *pos))
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .filter(|(d2, _)| *d2 <= 576.0);
+
         let existing_slot = state()
             .lock()
             .unwrap()
@@ -2434,7 +2787,9 @@ fn check_nightfall_cinematic(host: &mut dyn ServerHost, level: LevelRef) {
             None => find_first_conscious_slot(uuid)
                 .and_then(|sl| deploy_or_recall(host, *p, sl, true).map(|e| (sl, e))),
         };
+
         if let Some((sl, ent)) = deployed {
+            any_has_beast = true;
             let b = {
                 let mut st = state().lock().unwrap();
                 if let Some(party) = st.parties.get_mut(&uuid)
@@ -2454,8 +2809,67 @@ fn check_nightfall_cinematic(host: &mut dyn ServerHost, level: LevelRef) {
                     lead_level: beast.level,
                     lead_shiny: beast.shiny,
                     entity_id: ent.id(),
+                    stance: 0,
+                    huddled: nearest_peer.is_some(),
                 });
             }
+        } else {
+            // NO conscious beasts available -> SCARED DEFENSIVE MODE!
+            // Pull out sword if player has one, otherwise bare fists!
+            any_scared = true;
+            let (weapon_sl, empty_sl) = find_weapon_hotbar_slot(host, &keys, *p);
+            let (stance, stance_lbl) = if let Some(ws) = weapon_sl {
+                let _ = p.set_selected_slot(host, ws);
+                (1u8, "Espada en mano")
+            } else {
+                if let Some(es) = empty_sl {
+                    let _ = p.set_selected_slot(host, es);
+                }
+                (2u8, "A puños limpios")
+            };
+
+            let huddled = if let Some((d2, peer_pos)) = nearest_peer {
+                // Gently step closer together (if > 3 blocks apart) and face outward back-to-back!
+                if d2 > 9.0 {
+                    let dx = peer_pos[0] - p_pos[0];
+                    let dz = peer_pos[2] - p_pos[2];
+                    let len = (dx * dx + dz * dz).sqrt().max(0.1);
+                    let _ = p.set_velocity(host, [dx / len * 0.42, 0.14, dz / len * 0.42]);
+                }
+                // Nervous puff particles around huddled scared players!
+                let _ = level.send_particles(
+                    host,
+                    &ParticleOptions::simple(keys.p_cloud),
+                    None,
+                    [p_pos[0], p_pos[1] + 1.5, p_pos[2]],
+                    [0.35, 0.25, 0.35],
+                    0.04,
+                    8,
+                );
+                true
+            } else {
+                let _ = level.send_particles(
+                    host,
+                    &ParticleOptions::simple(keys.p_cloud),
+                    None,
+                    [p_pos[0], p_pos[1] + 1.5, p_pos[2]],
+                    [0.3, 0.2, 0.3],
+                    0.04,
+                    6,
+                );
+                false
+            };
+
+            summaries.push(PeerSummary {
+                name: pname,
+                lead_kind: String::new(),
+                lead_name: stance_lbl.to_owned(),
+                lead_level: 0,
+                lead_shiny: false,
+                entity_id: p_ent.id(),
+                stance,
+                huddled,
+            });
         }
     }
 
@@ -2463,12 +2877,18 @@ fn check_nightfall_cinematic(host: &mut dyn ServerHost, level: LevelRef) {
         return;
     }
 
+    let scared_mode = any_scared && !any_has_beast;
     let payload = encode_nightfall(&NightfallPacket {
-        duration_ticks: 90, // 4.5 seconds cinematic!
+        duration_ticks: 96, // 4.8 seconds cinematic!
+        scared_mode,
         players: summaries,
     });
     for p in players {
-        let _ = p.play_sound(host, "minecraft:block.bell.resonate", SoundSource::Ambient, 0.9, 0.85);
+        if any_scared {
+            send_sound_hint(host, p, "poke_beasts:fx.nightfall_scared", 0.95, 1.0);
+        } else {
+            send_sound_hint(host, p, "poke_beasts:fx.smash_deploy", 0.90, 0.92);
+        }
         let _ = p.send_payload(host, &PayloadId(PAYLOAD_S2C.into()), PayloadBytes(payload.clone()));
     }
 }
@@ -2538,7 +2958,7 @@ pub fn on_custom_spawner_tick(host: &mut dyn ServerHost, dimension: &str, spawn_
             let y = sy + dy;
             let here = plvl.block_state(host, [sx, y, sz]).map(|s| s.block().id(host));
             let below = plvl.block_state(host, [sx, y - 1, sz]).map(|s| s.block().id(host));
-            if sid == "poke_beasts:shark" {
+            if sid == "poke_beasts:shark" || sid == "poke_beasts:orca" {
                 if here.as_deref() == Some("minecraft:water") {
                     spawn_y = Some(f64::from(y));
                     break;
@@ -2569,34 +2989,62 @@ fn pick_biome_custom_creature(
     roll: u64,
 ) -> Option<&'static str> {
     if dim == "minecraft:the_nether" {
-        return spawn_enemies.then_some("poke_beasts:magma_drake");
+        return Some(if roll % 3 == 0 {
+            "poke_beasts:phoenix"
+        } else if spawn_enemies {
+            "poke_beasts:magma_drake"
+        } else {
+            "poke_beasts:phoenix"
+        });
+    }
+    if dim == "minecraft:the_end" {
+        return spawn_enemies.then_some("poke_beasts:crystal_dragon");
     }
     if is_night && spawn_enemies && roll % 3 == 0 {
         if biome.contains("snow") || biome.contains("ice") || biome.contains("frozen") {
-            return Some("poke_beasts:frost_golem");
+            return Some(if roll % 4 == 0 {
+                "poke_beasts:crystal_dragon"
+            } else {
+                "poke_beasts:frost_golem"
+            });
         }
         if biome.contains("peak") || biome.contains("mountain") || biome.contains("hill") || biome.contains("windswept") {
-            return Some("poke_beasts:storm_griffin");
+            return Some(if roll % 3 == 0 {
+                "poke_beasts:crystal_dragon"
+            } else {
+                "poke_beasts:storm_griffin"
+            });
         }
-        return Some(match roll % 5 {
+        return Some(match roll % 6 {
             0 => "poke_beasts:magma_drake",
             1 => "poke_beasts:storm_griffin",
             2 => "poke_beasts:frost_golem",
+            3 => "poke_beasts:crystal_dragon",
             _ => "poke_beasts:shadow_stalker",
         });
     }
     if biome.contains("ocean") {
-        return Some("poke_beasts:shark");
+        return Some(if biome.contains("cold") || biome.contains("frozen") || roll % 2 == 0 {
+            "poke_beasts:orca"
+        } else {
+            "poke_beasts:shark"
+        });
     }
-    if biome.contains("savanna") {
-        return Some(match roll % 3 {
+    if biome.contains("savanna") || biome.contains("badlands") {
+        return Some(match roll % 5 {
             0 => "poke_beasts:giraffe",
             1 => "poke_beasts:lion",
-            _ => "poke_beasts:elephant",
+            2 => "poke_beasts:elephant",
+            3 => "poke_beasts:rhino",
+            _ => "poke_beasts:phoenix",
         });
     }
     if biome.contains("jungle") || biome.contains("bamboo") {
-        return Some("poke_beasts:tiger");
+        return Some(if roll % 2 == 0 {
+            "poke_beasts:gorilla"
+        } else {
+            "poke_beasts:tiger"
+        });
     }
     if biome.contains("swamp") || biome.contains("mangrove") || biome.contains("river") {
         return Some(if roll % 2 == 0 {
@@ -2606,21 +3054,26 @@ fn pick_biome_custom_creature(
         });
     }
     if biome.contains("snow") || biome.contains("ice") || biome.contains("frozen") {
-        return Some("poke_beasts:penguin");
-    }
-    if biome.contains("forest") || biome.contains("taiga") || biome.contains("grove") {
-        return Some(if roll % 3 == 0 {
-            "poke_beasts:eagle"
+        return Some(if roll % 2 == 0 {
+            "poke_beasts:arctic_fox"
         } else {
-            "poke_beasts:forest_bear"
+            "poke_beasts:penguin"
         });
     }
-    // Plains / hills / general overworld
-    Some(match roll % 5 {
+    if biome.contains("forest") || biome.contains("taiga") || biome.contains("grove") {
+        return Some(match roll % 3 {
+            0 => "poke_beasts:eagle",
+            1 => "poke_beasts:arctic_fox",
+            _ => "poke_beasts:forest_bear",
+        });
+    }
+    Some(match roll % 7 {
         0 => "poke_beasts:eagle",
         1 => "poke_beasts:giraffe",
         2 => "poke_beasts:lion",
         3 => "poke_beasts:capybara",
+        4 => "poke_beasts:rhino",
+        5 => "poke_beasts:gorilla",
         _ => "poke_beasts:forest_bear",
     })
 }
@@ -2698,16 +3151,26 @@ pub fn on_level_tick_post(host: &mut dyn ServerHost, level: LevelRef) {
             let _ = LivingRef::new(act.entity).add_effect(host, &eff);
         }
 
-        // Shiny golden sparkle particles!
-        if beast.shiny && now.is_multiple_of(12) {
+        // Laptop-friendly particle throttle: reduce ambient sparkle rate when > 6 active beasts
+        let heavy_scene = snapshot.len() > 6;
+        // Shiny / Alpha / Legendary aura particles!
+        let aura_period = if heavy_scene { 24 } else { 12 };
+        if (beast.shiny || beast.rank() > 0) && now.is_multiple_of(aura_period) {
+            let p_key = if beast.rank() >= 2 {
+                keys.p_end_rod
+            } else if beast.shiny {
+                keys.p_happy
+            } else {
+                keys.p_witch
+            };
             let _ = b_lvl.send_particles(
                 host,
-                &ParticleOptions::simple(keys.p_happy),
+                &ParticleOptions::simple(p_key),
                 None,
                 [b_pos[0], b_pos[1] + 0.9, b_pos[2]],
                 [0.4, 0.4, 0.4],
                 0.02,
-                3,
+                if heavy_scene { 1 } else { 2 },
             );
         }
 
@@ -2721,9 +3184,19 @@ pub fn on_level_tick_post(host: &mut dyn ServerHost, level: LevelRef) {
             }
         }
 
-        // If player is riding this beast, mount steering handles movement!
+        // Safety check: if rider dismounted via vanilla Shift, immediately restore AI & gravity!
         if act.mounted {
-            continue;
+            let still_riding = owner_ent.vehicle(host).is_some_and(|v| v.id() == eid);
+            if still_riding {
+                continue;
+            }
+            act.mounted = false;
+            let _ = MobRef::new(act.entity).set_no_ai(host, false);
+            let _ = act.entity.set_no_gravity(host, false);
+            if let Some(entry) = state().lock().unwrap().active.get_mut(&eid) {
+                entry.mounted = false;
+            }
+            sync_player(host, owner_p);
         }
 
         let mob = MobRef::new(act.entity);
@@ -2819,6 +3292,15 @@ pub fn on_level_tick_post(host: &mut dyn ServerHost, level: LevelRef) {
                 let dmg = beast.atk * buffs.dmg_mult * el_mult * mark_mult;
                 let _ = tgt.hurt(host, "minecraft:mob_attack", dmg, Some(act.entity), Some(owner_ent));
 
+                // Visible elemental effectiveness callout + sound cue!
+                if el_mult > 1.2 {
+                    send_sound_hint(host, owner_p, "poke_beasts:fx.super_effective", 0.75, 1.1);
+                    let _ = owner_p.action_bar(host, Text::literal("§6✦ ¡SÚPER EFICAZ! (x1.5)"));
+                } else if el_mult < 0.9 {
+                    send_sound_hint(host, owner_p, "poke_beasts:fx.not_effective", 0.65, 0.9);
+                    let _ = owner_p.action_bar(host, Text::literal("§7● Poco eficaz (x0.75)"));
+                }
+
                 if is_ranged {
                     // Draw a visual projectile particle trail from beast to target!
                     for s in 1..=5 {
@@ -2908,6 +3390,7 @@ pub fn on_level_tick_post(host: &mut dyn ServerHost, level: LevelRef) {
         let Some(nearby) = p_lvl.entities_in(host, min, max) else { continue };
 
         let mut bars = Vec::new();
+        let dense_mobs = nearby.len() > 10;
         for e in nearby {
             let eid = e.id();
             if eid == p_ent.id() {
@@ -2924,7 +3407,7 @@ pub fn on_level_tick_post(host: &mut dyn ServerHost, level: LevelRef) {
                 continue;
             }
             let eye_h = e.eye_height(host).unwrap_or(1.4);
-            let head_pos = [epos[0], epos[1] + eye_h + 0.55, epos[2]];
+            let head_pos = [epos[0], epos[1] + eye_h + 0.45, epos[2]];
 
             // Is this an active captured beast?
             if let Some(&owner_id) = active_ids.get(&eid) {
@@ -2951,6 +3434,8 @@ pub fn on_level_tick_post(host: &mut dyn ServerHost, level: LevelRef) {
                         },
                         element: b.element(),
                         shiny: b.shiny,
+                        is_rare: false,
+                        rank: b.rank(),
                         catch_pct: 0,
                         alert: String::new(),
                     });
@@ -2964,17 +3449,27 @@ pub fn on_level_tick_post(host: &mut dyn ServerHost, level: LevelRef) {
                 continue;
             }
 
-            // Dynamic wild monster level scaling + actively targeting nearby captured beasts + wild abilities!
+            // Dynamic wild monster level scaling + Wandering Wild Alpha Bosses + active beast aggro + wild abilities!
             let mut wild_lv = 1u16;
             let mut alert_str = String::new();
+            let mut is_wild_boss = false;
             if hostile {
-                let (wlv, fire_ability, alert_now) = {
+                let (wlv, fire_ability, alert_now, boss_flag, just_spawned_boss) = {
                     let mut st = state().lock().unwrap();
                     let is_new = !st.wild_mobs.contains_key(&eid);
+                    let mut spawned_boss = false;
                     if is_new {
                         let variance = (next_rand(&mut st) % 5) as i32 - 2;
+                        let boss_roll = is_night && (next_rand(&mut st) % 25 == 0); // 4% at night -> WILD ALPHA BOSS!
                         let target_lv = if cfg.wild_monster_scaling {
-                            (i32::from(max_party_lv) + variance).clamp(1, i32::from(MAX_LEVEL)) as u16
+                            let base_lv = (i32::from(max_party_lv) + variance).clamp(1, i32::from(MAX_LEVEL)) as u16;
+                            if boss_roll {
+                                (base_lv + 5).min(MAX_LEVEL)
+                            } else {
+                                base_lv
+                            }
+                        } else if boss_roll {
+                            8
                         } else {
                             1
                         };
@@ -2987,28 +3482,58 @@ pub fn on_level_tick_post(host: &mut dyn ServerHost, level: LevelRef) {
                                 alert_text: String::new(),
                                 alert_until: 0,
                                 marked_until: 0,
+                                is_boss: boss_roll,
                             },
                         );
+                        spawned_boss = boss_roll;
                     }
                     let meta = st.wild_mobs.get_mut(&eid).unwrap();
                     let do_ab = cfg.wild_monster_abilities && now >= meta.next_ability_tick;
                     if do_ab {
-                        meta.next_ability_tick = now + 200; // every 10s
+                        meta.next_ability_tick = now + if meta.is_boss { 150 } else { 200 };
                     }
                     let al = if now <= meta.alert_until {
                         meta.alert_text.clone()
                     } else {
                         String::new()
                     };
-                    (meta.level, do_ab, al)
+                    (meta.level, do_ab, al, meta.is_boss, spawned_boss)
                 };
                 wild_lv = wlv;
                 alert_str = alert_now;
+                is_wild_boss = boss_flag;
 
-                // Apply scaled Max HP to wild monsters if not yet scaled!
-                if cfg.wild_monster_scaling && wild_lv > 1 {
+                if just_spawned_boss {
+                    let _ = liv.set_attribute_base(host, "minecraft:scale", 1.55);
+                    let boss_name = sp_opt.map_or("Monstruo", |s| s.name);
+                    send_sound_hint(host, *p, "poke_beasts:fx.boss_appear", 0.9, 1.0);
+                    send_toast(
+                        host,
+                        *p,
+                        0xFFC0_84FC,
+                        &format!("★ ¡JEFE ALFA SALVAJE: {}!", boss_name),
+                        &format!("Nv.{wild_lv} · Gran poder y mayor probabilidad Shiny"),
+                    );
+                }
+
+                // Boss purple-gold aura (throttled when many mobs nearby for laptop performance!)
+                if is_wild_boss && now.is_multiple_of(if dense_mobs { 24 } else { 12 }) {
+                    let _ = p_lvl.send_particles(
+                        host,
+                        &ParticleOptions::simple(keys.p_witch),
+                        None,
+                        [epos[0], epos[1] + 1.2, epos[2]],
+                        [0.55, 0.55, 0.55],
+                        0.04,
+                        if dense_mobs { 2 } else { 4 },
+                    );
+                }
+
+                // Apply scaled Max HP to wild monsters & bosses!
+                if (cfg.wild_monster_scaling && wild_lv > 1) || is_wild_boss {
                     let base = sp_opt.map_or(24.0, |s| s.base_hp);
-                    let desired_max = (base + f32::from(wild_lv - 1) * 3.2).min(420.0);
+                    let boss_mult = if is_wild_boss { 1.85 } else { 1.0 };
+                    let desired_max = ((base + f32::from(wild_lv.saturating_sub(1)) * 3.2) * boss_mult).min(560.0);
                     let cur_max = liv.max_health(host).unwrap_or(base);
                     if (cur_max - desired_max).abs() > 2.0 {
                         let _ = liv.set_attribute_base(host, "minecraft:max_health", f64::from(desired_max));
@@ -3027,24 +3552,23 @@ pub fn on_level_tick_post(host: &mut dyn ServerHost, level: LevelRef) {
                     let _ = hmob.set_aggressive(host, true);
                     if bd2 > 6.5 {
                         if let Some(bp) = bent.position(host) {
-                            let _ = hmob.move_to(host, bp, 1.15);
+                            let _ = hmob.move_to(host, bp, if is_wild_boss { 1.25 } else { 1.15 });
                         }
                     } else if now.is_multiple_of(16) {
-                        // Scaled counter-attack damage against the captured beast!
-                        let wild_dmg = 4.0 + f32::from(wild_lv) * 0.48;
+                        let boss_dmg = if is_wild_boss { 1.45 } else { 1.0 };
+                        let wild_dmg = (4.0 + f32::from(wild_lv) * 0.48) * boss_dmg;
                         let _ = bent.hurt(host, "minecraft:mob_attack", wild_dmg, Some(e), Some(e));
                     }
 
-                    // Wild monster special ability against beast & player!
                     if fire_ability && bd2 <= 144.0 {
                         let ab_name = unleash_wild_monster_ability(
                             host, &keys, p_lvl, e, &kind_str, epos, bent, p_ent, wild_lv,
                         );
                         if let Some(meta) = state().lock().unwrap().wild_mobs.get_mut(&eid) {
-                            meta.alert_text = format!("⚠ {ab_name}");
+                            meta.alert_text = format!("! {ab_name}");
                             meta.alert_until = now + 50;
                         }
-                        alert_str = format!("⚠ {ab_name}");
+                        alert_str = format!("! {ab_name}");
                     }
                 }
             }
@@ -3072,13 +3596,17 @@ pub fn on_level_tick_post(host: &mut dyn ServerHost, level: LevelRef) {
                 hp: cur_hp,
                 max_hp: cur_max,
                 level: wild_lv,
-                relation: if hostile {
+                relation: if is_wild_boss {
+                    BarRelation::WildBoss
+                } else if hostile {
                     BarRelation::WildHostile
                 } else {
                     BarRelation::WildAnimal
                 },
                 element: element_of(&kind_str),
                 shiny: false,
+                is_rare: is_wild_boss || sp_opt.is_some_and(crate::species::SpeciesInfo::is_rare),
+                rank: if is_wild_boss { 3 } else { 0 },
                 catch_pct,
                 alert: alert_str,
             });

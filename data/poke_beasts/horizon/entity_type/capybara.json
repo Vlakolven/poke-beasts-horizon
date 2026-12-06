@@ -11,8 +11,8 @@
     0.0
   ],
   "sounds": {
-    "ambient": "minecraft:entity.panda.ambient",
-    "hurt": "minecraft:entity.panda.hurt",
-    "death": "minecraft:entity.panda.death"
+    "ambient": "poke_beasts:mob.capybara.ambient",
+    "hurt": "poke_beasts:mob.capybara.hurt",
+    "death": "poke_beasts:mob.capybara.death"
   }
 }
