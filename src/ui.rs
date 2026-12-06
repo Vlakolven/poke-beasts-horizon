@@ -1649,9 +1649,14 @@ fn render_tab_team(
         draw_bar(batch, [bar_x, by + 41.0, bar_w, 5.0], (b.max_hp / 160.0).clamp(0.08, 1.0), COL_EMERALD, 0xFF15_803D);
         batch.text("ATQ", [ix, by + 49.0], COL_CRIMSON, true);
         draw_bar(batch, [bar_x, by + 50.0, bar_w, 5.0], (b.atk / 32.0).clamp(0.08, 1.0), COL_CRIMSON, 0xFFB9_1C1C);
-        let vel = find_species(&b.kind).map_or(1.0, |s| s.mount_speed);
+        let vel: f32 = match b.mount_kind() {
+            MountKind::Flying => 1.38,
+            MountKind::FastGround => 1.28,
+            MountKind::Aquatic => 1.20,
+            MountKind::Ground => 1.05,
+        } * b.nature.speed_mult();
         batch.text("VEL", [ix, by + 58.0], COL_CYAN, true);
-        draw_bar(batch, [bar_x, by + 59.0, bar_w, 5.0], (vel / 1.65).clamp(0.12, 1.0), COL_CYAN, 0xFF02_84C7);
+        draw_bar(batch, [bar_x, by + 59.0, bar_w, 5.0], (vel / 1.65_f32).clamp(0.12, 1.0), COL_CYAN, 0xFF02_84C7);
 
         batch.text(&format!("✦ {}", trunc(b.ability().name(), 15)), [ix, by + 68.0], COL_GOLD, true);
 

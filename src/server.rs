@@ -3130,6 +3130,8 @@ pub fn on_level_tick_post(host: &mut dyn ServerHost, level: LevelRef) {
     };
 
     let active_ids: HashMap<u32, u128> = snapshot.iter().map(|(id, a, _)| (*id, a.owner)).collect();
+    // Laptop-friendly particle throttle: reduce ambient sparkle rate when > 6 active beasts
+    let heavy_scene = snapshot.len() > 6;
 
     for (eid, mut act, beast) in snapshot {
         let Some(b_lvl) = act.entity.level(host) else { continue };
@@ -3151,8 +3153,6 @@ pub fn on_level_tick_post(host: &mut dyn ServerHost, level: LevelRef) {
             let _ = LivingRef::new(act.entity).add_effect(host, &eff);
         }
 
-        // Laptop-friendly particle throttle: reduce ambient sparkle rate when > 6 active beasts
-        let heavy_scene = snapshot.len() > 6;
         // Shiny / Alpha / Legendary aura particles!
         let aura_period = if heavy_scene { 24 } else { 12 };
         if (beast.shiny || beast.rank() > 0) && now.is_multiple_of(aura_period) {
