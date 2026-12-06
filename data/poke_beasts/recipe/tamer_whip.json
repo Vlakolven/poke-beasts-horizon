@@ -2,12 +2,12 @@
   "type": "minecraft:crafting_shaped",
   "pattern": [
     "  S",
-    " LS",
-    "L  "
+    " PS",
+    "P  "
   ],
   "key": {
     "S": "minecraft:string",
-    "L": "minecraft:leather"
+    "P": "minecraft:stick"
   },
   "result": {
     "id": "poke_beasts:tamer_whip",

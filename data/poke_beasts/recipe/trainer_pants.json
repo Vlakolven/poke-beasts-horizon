@@ -1,13 +1,13 @@
 {
   "type": "minecraft:crafting_shaped",
   "pattern": [
-    "LLL",
-    "L L",
-    "I I"
+    "BBB",
+    "B B",
+    "W W"
   ],
   "key": {
-    "L": "minecraft:leather",
-    "I": "minecraft:iron_ingot"
+    "B": "minecraft:blue_wool",
+    "W": "minecraft:white_wool"
   },
   "result": {
     "id": "poke_beasts:trainer_pants",

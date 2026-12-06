@@ -1,17 +1,16 @@
 {
   "type": "minecraft:crafting_shaped",
   "pattern": [
-    " O ",
-    "EBE",
-    " O "
+    " C ",
+    "CBC",
+    " C "
   ],
   "key": {
-    "O": "minecraft:obsidian",
-    "E": "minecraft:ender_pearl",
-    "B": "poke_beasts:great_ball"
+    "C": "minecraft:coal",
+    "B": "poke_beasts:capture_ball"
   },
   "result": {
     "id": "poke_beasts:dark_ball",
-    "count": 2
+    "count": 4
   }
 }

@@ -1,6 +1,6 @@
-//! Smash Bros Ultimate-inspired Texturized Client UI, Sleek HUD,
-//! Silky-Smooth Compact Floating Health Bars (sub-tick interpolated),
-//! Visual 3x3 Recipe Book, Dedicated 3D Healing Machine Screen,
+//! Modern Rounded PokeBeasts Client UI (v3.1.0), Rounded HUD,
+//! Silky-Smooth Rounded Floating Health Bars with Always-Visible HP Numbers,
+//! Visual 3x3 Simplified Recipe Book, Dedicated 3D Healing Machine Screen,
 //! Nearby Rare/Boss Radar, and 3D Cinematics (Capture, Nightfall Heroic/Scared, Duel VS)!
 
 use std::collections::{HashMap, HashSet};
@@ -48,7 +48,6 @@ pub fn open_recipes_tab() {
 }
 
 /// Lock-free tint lookup called by `render3d.rs` for Shiny golden shimmer & Wild Alpha Boss aura!
-/// Returns 24-bit RGB (`0xRRGGBB`).
 pub fn entity_tint_override(entity_id: u32) -> Option<u32> {
     let cs = state().try_lock().ok()?;
     let bar = cs.nearby_bars.iter().find(|b| b.entity_id == entity_id)?;
@@ -61,17 +60,17 @@ pub fn entity_tint_override(entity_id: u32) -> Option<u32> {
     }
 }
 
-// Smash Bros Ultimate High-Contrast Palette
-const COL_BG_TOP: u32 = 0xF20B_101D;
-const COL_BG_BOT: u32 = 0xF513_1B30;
-const COL_CARD_TOP: u32 = 0xE816_2038;
-const COL_CARD_BOT: u32 = 0xE80F_1628;
-const COL_CARD_SEL: u32 = 0xF224_345A;
-const COL_BORDER: u32 = 0xCC36_4C78;
+// Modern Rounded Obsidian-Glass & Neon Palette
+const COL_SURFACE: u32 = 0xE60D_1324;
+const COL_SURFACE_HI: u32 = 0xF015_2038;
+const COL_CARD: u32 = 0xE413_1C31;
+const COL_CARD_HOV: u32 = 0xEE1B_2947;
+const COL_CARD_SEL: u32 = 0xF21E_3054;
+const COL_BORDER: u32 = 0xBB3A_517D;
 const COL_CYAN: u32 = 0xFF38_BDF8;
 const COL_GOLD: u32 = 0xFFFA_CC15;
 const COL_EMERALD: u32 = 0xFF4A_DE80;
-const COL_CRIMSON: u32 = 0xFFFF_4655;
+const COL_CRIMSON: u32 = 0xFFFF_4D61;
 const COL_VIOLET: u32 = 0xFFC0_84FC;
 const COL_ORANGE: u32 = 0xFFFB_923C;
 const COL_TEXT: u32 = 0xFFF8_FAFC;
@@ -137,7 +136,6 @@ pub struct ClientState {
     pub queued_c2s: Vec<Vec<u8>>,
     queued_sounds: Vec<(String, f32, f32)>,
 
-    // Cinematics
     pub cinematic: Option<NightfallPacket>,
     pub cinematic_ticks_left: u16,
     pub cinematic_total: u16,
@@ -238,7 +236,6 @@ pub fn handle_s2c_payload(data: &[u8]) {
         }
         S2C_NEARBY_BARS => {
             if let Some(bars) = decode_nearby_bars(data) {
-                // Seed tracker positions for brand-new entities
                 for b in &bars {
                     cs.bar_tracks.entry(b.entity_id).or_insert(BarTrack {
                         prev: b.pos,
@@ -278,9 +275,9 @@ pub fn handle_s2c_payload(data: &[u8]) {
         S2C_CAPTURE_CINEMATIC => {
             if let Some(pkt) = decode_capture_cinematic(data) {
                 let dur = match pkt.stage {
-                    0 => 22, // shaking segment refreshed on each shake
-                    1 | 2 => 54, // Smash victory card (~2.7s)
-                    _ => 32, // escaped banner (~1.6s)
+                    0 => 22,
+                    1 | 2 => 54,
+                    _ => 32,
                 };
                 match pkt.stage {
                     0 => {
@@ -299,7 +296,7 @@ pub fn handle_s2c_payload(data: &[u8]) {
         S2C_VS_BANNER => {
             if let Some(pkt) = decode_vs_banner(data) {
                 cs.vs_banner = Some(pkt);
-                cs.vs_ticks_left = 56; // 2.8s dramatic VS clash!
+                cs.vs_ticks_left = 56;
                 cs.queue_sound("poke_beasts:fx.smash_vs", 0.85, 1.0);
             }
         }
@@ -323,7 +320,7 @@ pub fn handle_s2c_payload(data: &[u8]) {
     }
 }
 
-// === Client Tick: sub-tick entity sampling, sound queue, keybinds, mount steering, timers ===
+// === Client Tick: live sub-tick tracking, sounds, keybinds, mount steering ===
 pub fn on_client_tick(host: &mut dyn ClientHost) {
     let mut send_list = Vec::new();
     let mut sounds_to_play = Vec::new();
@@ -336,7 +333,6 @@ pub fn on_client_tick(host: &mut dyn ClientHost) {
         let mut cs = state().lock().unwrap();
         cs.tick = cs.tick.wrapping_add(1);
 
-        // Sample live client entity positions at exact 20Hz tick cadence for butter-smooth partial_tick interpolation!
         let active_ids: Vec<(u32, [f64; 3])> = cs
             .nearby_bars
             .iter()
@@ -349,7 +345,7 @@ pub fn on_client_tick(host: &mut dyn ClientHost) {
             let live_head = host.entity(eid).and_then(|e| {
                 let p = e.position(host)?;
                 let eh = e.eye_height(host).unwrap_or(1.35);
-                Some([p[0], p[1] + eh + 0.36, p[2]])
+                Some([p[0], p[1] + eh + 0.40, p[2]])
             });
             let next_pos = live_head.unwrap_or(fallback_pos);
             let tr = cs.bar_tracks.entry(eid).or_insert(BarTrack {
@@ -361,7 +357,6 @@ pub fn on_client_tick(host: &mut dyn ClientHost) {
             let dy = next_pos[1] - tr.curr[1];
             let dz = next_pos[2] - tr.curr[2];
             if dx * dx + dy * dy + dz * dz > 16.0 {
-                // Teleported: snap cleanly without streaking across screen
                 tr.prev = next_pos;
                 tr.curr = next_pos;
                 tr.smooth = next_pos;
@@ -426,7 +421,6 @@ pub fn on_client_tick(host: &mut dyn ClientHost) {
         send_list.push(vec![OP_REQUEST_SYNC]);
     }
 
-    // Registered Mod Keybinds (only when playing with no screen open)
     if host.playing() && host.mod_screen().is_none() {
         if host.consume_click(crate::ID, crate::KEY_OPEN_UI) {
             let mut cs = state().lock().unwrap();
@@ -454,7 +448,6 @@ pub fn on_client_tick(host: &mut dyn ClientHost) {
             if !cs.party.is_empty() {
                 let len = cs.party.len();
                 let mut next = (cs.selected_slot + 1) % len;
-                // Prefer next conscious fighter!
                 for step in 1..=len {
                     let cand = (cs.selected_slot + step) % len;
                     if !cs.party[cand].is_fainted() {
@@ -471,7 +464,6 @@ pub fn on_client_tick(host: &mut dyn ClientHost) {
             }
         }
 
-        // Precision 20Hz mount steering while riding a captured beast!
         if riding {
             let mut flags = 0u8;
             if is_vanilla_down(host, "key.forward") {
@@ -514,8 +506,6 @@ fn is_vanilla_down(host: &dyn ClientHost, name: &str) -> bool {
 }
 
 // === 3D Cinematic Camera (`Hooks::camera_pose`) ===
-// Priority 1: Nightfall Multiplayer Cinematic (Heroic orbit OR Scared tense handheld shake!)
-// Priority 2: Capture Shake Cinematic (Dramatic focus zoom & orbit around shaking target!)
 pub fn on_camera_pose(host: &dyn ClientHost, event: &mut CameraPoseEvent<'_>) {
     let (nf_left, nf_total, nf_scared, cap_opt, cap_left, cap_total) = {
         let cs = state().lock().unwrap();
@@ -535,7 +525,6 @@ pub fn on_camera_pose(host: &dyn ClientHost, event: &mut CameraPoseEvent<'_>) {
         let Some(center) = anchor_ent.position(host) else { return };
 
         if nf_scared {
-            // Tense nervous handheld camera: closer orbit + subtle anxious shake!
             let angle = (progress * std::f32::consts::PI * 0.85 - 0.5) as f64;
             let radius = 4.2 - f64::from(progress) * 0.6;
             let tremor_x = (progress * 42.0).sin() as f64 * 0.08;
@@ -545,7 +534,6 @@ pub fn on_camera_pose(host: &dyn ClientHost, event: &mut CameraPoseEvent<'_>) {
             let cam_z = center[2] + angle.sin() * radius;
             aim_camera_at(event, [cam_x, cam_y, cam_z], [center[0], center[1] + 1.15, center[2]]);
         } else {
-            // Heroic Smash-style sweeping orbit around player + freshly deployed companion!
             let angle = (progress * std::f32::consts::PI * 1.18 - 0.65) as f64;
             let radius = 5.4 - f64::from(progress) * 1.1;
             let cam_x = center[0] + angle.cos() * radius;
@@ -556,7 +544,6 @@ pub fn on_camera_pose(host: &dyn ClientHost, event: &mut CameraPoseEvent<'_>) {
         return;
     }
 
-    // Cinematic Capture Shake Camera (during stage 0 shakes only, so movement stays crisp after!)
     if let Some(cap) = cap_opt
         && cap.stage == 0
         && cap_left > 0
@@ -593,103 +580,119 @@ fn aim_camera_at(event: &mut CameraPoseEvent<'_>, cam: [f64; 3], target: [f64; 3
     event.pitch = (-(dy.atan2(horiz)).to_degrees()) as f32;
 }
 
-// === Smash Bros Ultimate Drawing Primitives (`quad` + `sprite`) ===
-fn draw_border(batch: &mut dyn DrawContext, r: [f32; 4], col: u32) {
-    let [x, y, w, h] = r;
-    batch.fill([x, y, w, 1.0], col);
-    batch.fill([x, y + h - 1.0, w, 1.0], col);
-    batch.fill([x, y, 1.0, h], col);
-    batch.fill([x + w - 1.0, y, 1.0, h], col);
+// === Pixel-Perfect Anti-Aliased Rounded 9-Slice Drawing Primitives ===
+/// Draws a 9-sliced 48x48 rounded sprite without EVER distorting corner curves!
+fn draw_nine_slice_48(
+    batch: &mut dyn DrawContext,
+    sprite: &str,
+    dst: [f32; 4],
+    rad: f32,
+    tint: u32,
+) -> bool {
+    let [x, y, w, h] = dst;
+    if w <= 1.0 || h <= 1.0 {
+        return true;
+    }
+    let c = rad.min(w * 0.48).min(h * 0.48).max(2.0);
+    let mid_w = (w - c * 2.0).max(0.0);
+    let mid_h = (h - c * 2.0).max(0.0);
+    let s = 14.0; // source corner slice (14px out of 48px)
+    let sm = 20.0; // source middle slice (48 - 28 = 20px)
+    let t = Some(tint);
+
+    // 4 crisp unstretched corners
+    if !batch.sprite(sprite, [0.0, 0.0, s, s], [x, y, c, c], t) {
+        return false;
+    }
+    let _ = batch.sprite(sprite, [48.0 - s, 0.0, s, s], [x + w - c, y, c, c], t);
+    let _ = batch.sprite(sprite, [0.0, 48.0 - s, s, s], [x, y + h - c, c, c], t);
+    let _ = batch.sprite(sprite, [48.0 - s, 48.0 - s, s, s], [x + w - c, y + h - c, c, c], t);
+
+    // 4 stretched edges + center
+    if mid_w > 0.1 {
+        let _ = batch.sprite(sprite, [s, 0.0, sm, s], [x + c, y, mid_w, c], t);
+        let _ = batch.sprite(sprite, [s, 48.0 - s, sm, s], [x + c, y + h - c, mid_w, c], t);
+    }
+    if mid_h > 0.1 {
+        let _ = batch.sprite(sprite, [0.0, s, s, sm], [x, y + c, c, mid_h], t);
+        let _ = batch.sprite(sprite, [48.0 - s, s, s, sm], [x + w - c, y + c, c, mid_h], t);
+    }
+    if mid_w > 0.1 && mid_h > 0.1 {
+        let _ = batch.sprite(sprite, [s, s, sm, sm], [x + c, y + c, mid_w, mid_h], t);
+    }
+    true
 }
 
-fn draw_slant(batch: &mut dyn DrawContext, r: [f32; 4], skew: f32, argb: u32) {
-    let [x, y, w, h] = r;
-    batch.quad(
-        [
-            [x + skew, y],
-            [x + w + skew, y],
-            [x + w, y + h],
-            [x, y + h],
-        ],
-        argb,
-    );
-}
-
-fn draw_smash_panel(
+/// Crisp rounded rectangle with smooth anti-aliased fill and optional rounded glow ring!
+fn draw_round_box(
     batch: &mut dyn DrawContext,
     r: [f32; 4],
-    sprite: Option<(&str, [f32; 4])>,
-    border: u32,
-    accent_top: Option<u32>,
+    rad: f32,
+    fill: u32,
+    border: Option<u32>,
 ) {
-    let drew_tex = sprite.is_some_and(|(name, src)| batch.sprite(name, src, r, None));
-    if !drew_tex {
-        batch.fill_gradient(r, COL_BG_TOP, COL_BG_BOT);
+    if !draw_nine_slice_48(batch, "poke_beasts:gui/rbox_fill", r, rad, fill) {
+        batch.fill(r, fill);
     }
-    draw_border(batch, r, border);
-    if let Some(ac) = accent_top {
-        batch.fill([r[0] + 1.0, r[1] + 1.0, r[2] - 2.0, 2.0], ac);
-        // Signature Smash angled corner highlight!
-        batch.quad(
-            [
-                [r[0] + 1.0, r[1] + 1.0],
-                [r[0] + 22.0, r[1] + 1.0],
-                [r[0] + 14.0, r[1] + 7.0],
-                [r[0] + 1.0, r[1] + 7.0],
-            ],
-            (ac & 0x00FF_FFFF) | 0xAA00_0000,
+    if let Some(bc) = border {
+        let _ = draw_nine_slice_48(batch, "poke_beasts:gui/rbox_ring", r, rad, bc);
+    }
+}
+
+/// Full-capsule rounded progress bar (`rcapsule.png` 32x16 sliced 8 | 16 | 8) for HP/XP/CD/Stats!
+fn draw_capsule_shape(batch: &mut dyn DrawContext, r: [f32; 4], color: u32) {
+    let [x, y, w, h] = r;
+    if w <= 0.5 || h <= 0.5 {
+        return;
+    }
+    let cap = (h * 0.5).min(w * 0.5);
+    let mid = (w - cap * 2.0).max(0.0);
+    let t = Some(color);
+    if !batch.sprite("poke_beasts:gui/rcapsule", [0.0, 0.0, 8.0, 16.0], [x, y, cap, h], t) {
+        batch.fill(r, color);
+        return;
+    }
+    let _ = batch.sprite("poke_beasts:gui/rcapsule", [24.0, 0.0, 8.0, 16.0], [x + w - cap, y, cap, h], t);
+    if mid > 0.1 {
+        let _ = batch.sprite("poke_beasts:gui/rcapsule", [8.0, 0.0, 16.0, 16.0], [x + cap, y, mid, h], t);
+    }
+}
+
+fn draw_round_bar(batch: &mut dyn DrawContext, r: [f32; 4], ratio: f32, fill_col: u32) {
+    draw_capsule_shape(batch, r, 0xD807_0B14);
+    let inner_w = (r[2] - 2.0) * ratio.clamp(0.0, 1.0);
+    if inner_w > 1.2 {
+        draw_capsule_shape(
+            batch,
+            [r[0] + 1.0, r[1] + 1.0, inner_w.max(r[3] - 2.0).min(r[2] - 2.0), (r[3] - 2.0).max(2.0)],
+            fill_col,
         );
     }
 }
 
-fn draw_smash_card(
+fn draw_round_card(
     batch: &mut dyn DrawContext,
     r: [f32; 4],
     selected: bool,
     hover: bool,
     accent: u32,
 ) {
-    let tint = if selected {
-        Some(0xFFFF_FFFF)
+    let bg = if selected {
+        COL_CARD_SEL
     } else if hover {
-        Some(0xFFE0_EEFF)
+        COL_CARD_HOV
     } else {
-        Some(0xCCBF_CCE0)
+        COL_CARD
     };
-    if !batch.sprite("poke_beasts:gui/card_metal", [0.0, 0.0, 128.0, 64.0], r, tint) {
-        batch.fill_gradient(
-            r,
-            if selected { COL_CARD_SEL } else { COL_CARD_TOP },
-            COL_CARD_BOT,
-        );
-    }
-    if selected {
-        // Bold Smash diagonal left accent stripe + glowing frame
-        draw_border(batch, r, accent);
-        batch.quad(
-            [
-                [r[0] + 1.0, r[1] + 1.0],
-                [r[0] + 7.0, r[1] + 1.0],
-                [r[0] + 3.0, r[1] + r[3] - 1.0],
-                [r[0] + 1.0, r[1] + r[3] - 1.0],
-            ],
-            accent,
-        );
+    let border = if selected || hover {
+        accent
     } else {
-        draw_border(batch, r, if hover { accent } else { COL_BORDER });
-        batch.fill([r[0] + 1.0, r[1] + 1.0, 2.0, r[3] - 2.0], (accent & 0x00FF_FFFF) | 0xAA00_0000);
-    }
+        COL_BORDER
+    };
+    draw_round_box(batch, r, 6.0, bg, Some(border));
 }
 
-fn draw_bar(batch: &mut dyn DrawContext, r: [f32; 4], ratio: f32, top: u32, bot: u32) {
-    batch.fill(r, 0xD406_0912);
-    let fill_w = (r[2] - 2.0) * ratio.clamp(0.0, 1.0);
-    if fill_w > 0.5 {
-        batch.fill_gradient([r[0] + 1.0, r[1] + 1.0, fill_w, (r[3] - 2.0).max(1.0)], top, bot);
-    }
-}
-
-fn draw_smash_tab(
+fn draw_round_tab(
     batch: &mut dyn DrawContext,
     r: [f32; 4],
     label: &str,
@@ -697,58 +700,42 @@ fn draw_smash_tab(
     active: bool,
     hover: bool,
 ) {
-    let bg = if active {
-        (accent & 0x00FF_FFFF) | 0xD800_0000
+    let (bg, border, txt) = if active {
+        (accent, Some(0xFFFF_FFFF), 0xFF07_0B14)
     } else if hover {
-        0xDD22_3354
+        (COL_CARD_HOV, Some(accent), 0xFFFF_FFFF)
     } else {
-        0xCC12_1A2E
+        (0xD811_192B, Some(0x8833_4973), COL_TEXT)
     };
-    draw_slant(batch, [r[0], r[1], r[2] - 4.0, r[3]], 4.0, bg);
-    if active {
-        draw_slant(batch, [r[0], r[1] + r[3] - 2.0, r[2] - 4.0, 2.0], 0.8, 0xFFFF_FFFF);
-    } else if hover {
-        draw_slant(batch, [r[0], r[1] + r[3] - 1.5, r[2] - 4.0, 1.5], 0.6, accent);
-    }
-    let txt_col = if active { 0xFF07_0B14 } else if hover { 0xFFFF_FFFF } else { COL_TEXT };
+    draw_round_box(batch, r, 5.5, bg, border);
     let tw = batch.text_width(label);
-    let tx = r[0] + 2.0 + ((r[2] - 4.0 - tw) * 0.5).max(2.0);
+    let tx = r[0] + ((r[2] - tw) * 0.5).max(3.0);
     let ty = r[1] + (r[3] - 8.0) * 0.5;
-    batch.text(label, [tx, ty], txt_col, !active);
+    batch.text(label, [tx, ty], txt, !active);
 }
 
-fn draw_smash_btn(
+fn draw_round_btn(
     batch: &mut dyn DrawContext,
     r: [f32; 4],
     label: &str,
     accent: u32,
     hover: bool,
-    active: bool,
+    enabled: bool,
 ) {
-    let (top, bot, border, txt) = if !active {
-        (0x9911_1622, 0x990B_0F18, 0x5522_2C42, 0xFF64_748B)
+    let (bg, border, txt) = if !enabled {
+        (0xA010_1522, Some(0x5528_3550), 0xFF64_748B)
     } else if hover {
-        (0xF226_3B66, 0xF21A_2948, accent, 0xFFFF_FFFF)
+        ((accent & 0x00FF_FFFF) | 0x4400_0000, Some(accent), 0xFFFF_FFFF)
     } else {
-        (0xE016_223A, 0xE00F_1728, 0xBB34_4C78, COL_TEXT)
+        (0xDF15_2037, Some((accent & 0x00FF_FFFF) | 0xAA00_0000), COL_TEXT)
     };
-    batch.fill_gradient(r, top, bot);
-    draw_border(batch, r, border);
-    if active {
-        batch.quad(
-            [
-                [r[0] + 1.0, r[1] + 1.0],
-                [r[0] + 5.0, r[1] + 1.0],
-                [r[0] + 2.5, r[1] + r[3] - 1.0],
-                [r[0] + 1.0, r[1] + r[3] - 1.0],
-            ],
-            accent,
-        );
+    draw_round_box(batch, r, 5.0, bg, border);
+    if !label.is_empty() {
+        let tw = batch.text_width(label);
+        let tx = r[0] + ((r[2] - tw) * 0.5).max(4.0);
+        let ty = r[1] + (r[3] - 8.0) * 0.5;
+        batch.text(label, [tx, ty], txt, true);
     }
-    let tw = batch.text_width(label);
-    let tx = r[0] + ((r[2] - tw) * 0.5).max(4.0);
-    let ty = r[1] + (r[3] - 8.0) * 0.5;
-    batch.text(label, [tx, ty], txt, true);
 }
 
 fn in_rect(m: [f32; 2], r: [f32; 4]) -> bool {
@@ -763,11 +750,16 @@ fn make_gui_entity(kind: &str, variant: &str) -> GuiEntity {
     }
 }
 
-// === In-Game HUD + Silky-Smooth Compact Bars + Rare Radar + 3 Cinematics ===
+// === In-Game HUD + Silky-Smooth Rounded Health Bars + Radar + Cinematics ===
 pub fn render_hud_post(host: &dyn ClientHost, batch: &mut dyn DrawContext) {
+    // Keep open modal menus 100% clean (never bleed HUD behind menus!)
+    if host.mod_screen().is_some() {
+        return;
+    }
+
     let [sw, sh] = batch.size();
     let now_ms = host.millis();
-    let (cs, dt_sec, tracks) = {
+    let (cs, tracks) = {
         let mut st = state().lock().unwrap();
         let dt = if st.last_render_ms == 0 || now_ms <= st.last_render_ms {
             0.016_f64
@@ -775,7 +767,6 @@ pub fn render_hud_post(host: &dyn ClientHost, batch: &mut dyn DrawContext) {
             ((now_ms - st.last_render_ms) as f64 * 0.001).clamp(0.002, 0.1)
         };
         st.last_render_ms = now_ms;
-        // Advance world-space smooth coordinates smoothly at monitor refresh rate (60-120 FPS)!
         let partial = host
             .camera()
             .map_or(1.0_f64, |c| f64::from(c.partial_tick.clamp(0.0, 1.0)));
@@ -795,11 +786,10 @@ pub fn render_hud_post(host: &dyn ClientHost, batch: &mut dyn DrawContext) {
             .iter()
             .map(|(&id, tr)| (id, tr.smooth))
             .collect();
-        (st.clone_for_render(), dt as f32, map)
+        (st.clone_for_render(), map)
     };
-    let _ = dt_sec;
 
-    // 1) Nightfall Multiplayer Cinematic Overlay (Heroic OR Scared/No-Beast!)
+    // 1) Nightfall Multiplayer Cinematic
     if let Some(ref cin) = cs.cinematic
         && cs.cinematic_ticks_left > 0
     {
@@ -807,52 +797,36 @@ pub fn render_hud_post(host: &dyn ClientHost, batch: &mut dyn DrawContext) {
         return;
     }
 
-    // 2) Cinematic Capture Overlay (Shaking OR Smash Victory/PC Splash!)
+    // 2) Cinematic Capture Overlay
     if let Some(ref cap) = cs.capture_cin
         && cs.capture_ticks_left > 0
     {
         render_capture_overlay(batch, sw, sh, cap, cs.capture_ticks_left, cs.capture_ticks_total);
     }
 
-    // 3) Duel 1v1 Smash Bros Ultimate "VS" Clash Splash!
+    // 3) Duel 1v1 "VS" Clash Splash
     if let Some(ref vs) = cs.vs_banner
         && cs.vs_ticks_left > 0
     {
         render_vs_banner_overlay(batch, sw, sh, vs, cs.vs_ticks_left);
     }
 
-    // 4) Silky-Smooth Compact Floating Health Bars (non-invasive!)
-    if host.mod_screen().is_none() {
-        render_floating_health_bars(host, batch, sw, sh, &cs.nearby_bars, &tracks);
-    }
+    // 4) Silky-Smooth Rounded Floating Health Bars with Always-Visible HP Numbers!
+    render_floating_health_bars(host, batch, sw, sh, &cs.nearby_bars, &tracks);
 
-    // 5) Top-Left Smash Bros Ultimate Active Companion HUD Plate
+    // 5) Top-Left Rounded Active Companion Card (y = 20 so it NEVER covers `54 fps`!)
     if host.native_corner_shown(Corner::TopLeft) && !cs.party.is_empty() {
         let idx = cs.selected_slot.min(cs.party.len() - 1);
         let b = &cs.party[idx];
         let el = b.element();
         let accent = if b.shiny { COL_GOLD } else { el.color() };
-        let card = [8.0, 8.0, 198.0, 66.0];
-        if !batch.sprite("poke_beasts:gui/hud_plate", [0.0, 0.0, 160.0, 48.0], card, None) {
-            draw_slant(batch, card, 4.0, 0xE60B_101E);
-        }
-        // Bold Smash colored diagonal accent slash
-        batch.quad(
-            [
-                [card[0] + 2.0, card[1] + 2.0],
-                [card[0] + 10.0, card[1] + 2.0],
-                [card[0] + 4.0, card[1] + card[3] - 2.0],
-                [card[0] + 1.0, card[1] + card[3] - 2.0],
-            ],
-            accent,
-        );
-        batch.fill([card[0] + 8.0, card[1] + 1.0, card[2] - 18.0, 1.5], accent);
+        let card = [8.0, 20.0, 210.0, 68.0];
+        draw_round_box(batch, card, 8.0, COL_SURFACE, Some(accent));
 
-        // 3D Live Companion Portrait
-        let pbox = [14.0, 13.0, 42.0, 46.0];
-        batch.fill_gradient(pbox, 0xCC09_0F1D, 0xCC15_223C);
-        draw_border(batch, pbox, (accent & 0x00FF_FFFF) | 0xAA00_0000);
-        let sp_scale = find_species(&b.kind).map_or(18.0, |s| s.gui_scale) * 0.56;
+        // 3D Live Portrait in rounded dark recess
+        let pbox = [14.0, 26.0, 44.0, 48.0];
+        draw_round_box(batch, pbox, 6.0, 0xEE08_0D1A, Some((accent & 0x00FF_FFFF) | 0x8800_0000));
+        let sp_scale = find_species(&b.kind).map_or(18.0, |s| s.gui_scale) * 0.58;
         let yaw = ((cs.tick as f32) * 1.4) % 360.0;
         let _ = batch.entity(
             &make_gui_entity(&b.kind, &b.variant),
@@ -864,64 +838,62 @@ pub fn render_hud_post(host: &dyn ClientHost, batch: &mut dyn DrawContext) {
             ),
         );
 
-        let tx = 61.0;
-        let star = if b.shiny { "★" } else { "" };
-        let title = format!("{star}{} Nv.{}", trunc(&b.name, 11), b.level);
-        batch.text(&title, [tx, 12.0], if b.shiny { COL_GOLD } else { COL_TEXT }, true);
+        let tx = 64.0;
+        let bar_w = 146.0;
+        let star = if b.shiny { "★ " } else { "" };
+        let title = format!("{star}{}  Nv.{}", trunc(&b.name, 12), b.level);
+        batch.text(&title, [tx, 25.0], if b.shiny { COL_GOLD } else { COL_TEXT }, true);
 
-        let status_txt = if b.is_fainted() {
-            "KO"
+        let (status_txt, status_col) = if b.is_fainted() {
+            ("DEBILITADO", COL_CRIMSON)
         } else if b.active {
-            b.order.label()
+            (b.order.label(), b.order.color())
         } else {
-            "EN ESFERA"
+            ("EN ESFERA", COL_MUTED)
         };
-        let status_col = if b.is_fainted() {
-            COL_CRIMSON
-        } else if b.active {
-            b.order.color()
-        } else {
-            COL_MUTED
-        };
-        batch.text(el.label(), [tx, 22.0], el.color(), true);
-        batch.text(&format!("· {status_txt}"), [tx + 44.0, 22.0], status_col, true);
+        batch.text(el.label(), [tx, 36.0], el.color(), true);
+        let st_w = batch.text_width(status_txt);
+        batch.text(status_txt, [tx + bar_w - st_w, 36.0], status_col, true);
 
-        // Crisp HP bar
+        // Rounded HP Capsule with crisp visible HP numbers!
         let hp_ratio = (b.hp / b.max_hp.max(1.0)).clamp(0.0, 1.0);
-        let (hp_t, hp_b) = if hp_ratio > 0.5 {
-            (0xFF4A_DE80, 0xFF16_A34A)
+        let hp_col = if hp_ratio > 0.5 {
+            COL_EMERALD
         } else if hp_ratio > 0.25 {
-            (0xFFFA_CC15, 0xFFCA_8A04)
+            COL_GOLD
         } else {
-            (0xFFFF_4655, 0xFFDC_2626)
+            COL_CRIMSON
         };
-        draw_bar(batch, [tx, 33.0, 134.0, 8.0], hp_ratio, hp_t, hp_b);
-        batch.text(&format!("{:.0}/{:.0}", b.hp, b.max_hp), [tx + 4.0, 33.0], 0xFFFF_FFFF, true);
+        draw_round_bar(batch, [tx, 47.0, bar_w, 9.5], hp_ratio, hp_col);
+        let hp_txt = format!("HP {:.0}/{:.0}", b.hp, b.max_hp);
+        let htw = batch.text_width(&hp_txt);
+        batch.text(&hp_txt, [tx + (bar_w - htw) * 0.5, 47.5], 0xFFFF_FFFF, true);
 
-        // XP strip
+        // Rounded XP Capsule
         let xp_ratio = (b.xp as f32 / b.xp_to_next().max(1) as f32).clamp(0.0, 1.0);
-        draw_bar(batch, [tx, 43.0, 134.0, 4.0], xp_ratio, COL_CYAN, 0xFF02_84C7);
+        draw_round_bar(batch, [tx, 59.0, bar_w, 4.5], xp_ratio, COL_CYAN);
 
-        // Special Ability CD bar [B]
+        // Rounded Special Ability Capsule [B] (wide enough for full Spanish ability name!)
         let ab_ready = cs.special_cd_pct == 0;
         let ab_ratio = 1.0 - f32::from(cs.special_cd_pct) / 100.0;
-        draw_bar(
+        draw_round_bar(
             batch,
-            [tx, 49.0, 134.0, 9.0],
+            [tx, 66.0, bar_w, 10.5],
             ab_ratio,
             if ab_ready { COL_GOLD } else { COL_VIOLET },
-            if ab_ready { 0xFFD9_7706 } else { 0xFF6D_28D9 },
         );
         let ab_label = if ab_ready {
-            format!("✦[B] {}", trunc(b.ability().name(), 15))
+            format!("✦[B] {}", trunc(b.ability().name(), 19))
         } else {
             format!("⏳[B] {}%", 100 - cs.special_cd_pct)
         };
-        batch.text(&ab_label, [tx + 3.0, 49.5], 0xFFFF_FFFF, true);
+        batch.text(&ab_label, [tx + 5.0, 67.0], if ab_ready { 0xFF10_1420 } else { 0xFFFF_FFFF }, !ab_ready);
 
-        // Compact Slanted Party Pips + Keybind Strip
+        // Rounded Keybind & Party Dots Pill below card (readable on ANY background!)
+        let strip = [8.0, 91.0, 210.0, 14.0];
+        draw_round_box(batch, strip, 5.0, 0xCC0A_101E, Some(0x773A_517D));
         for i in 0..cs.party.len() {
-            let dot_x = 12.0 + (i as f32) * 14.0;
+            let dot_x = 14.0 + (i as f32) * 11.0;
             let col = if cs.party[i].is_fainted() {
                 COL_CRIMSON
             } else if i == idx {
@@ -931,65 +903,62 @@ pub fn render_hud_post(host: &dyn ClientHost, batch: &mut dyn DrawContext) {
             } else {
                 0xFF47_5569
             };
-            draw_slant(batch, [dot_x, 76.0, 10.0, 4.0], 2.0, col);
+            draw_capsule_shape(batch, [dot_x, 95.5, 8.0, 5.0], col);
         }
-        batch.text("[R]Menú [G] [V] [M] [X]Tag", [102.0, 74.5], COL_MUTED, true);
+        batch.text("[R]Menú [G] [V] [M] [X]", [86.0, 94.0], COL_TEXT, true);
     }
 
-    // 6) Top-Right Smash Status + Buffs + Nearby Rare/Shiny/Boss Radar Pill!
+    // 6) Top-Right Rounded Status + Buffs + Nearby Rare/Shiny/Boss Radar Pill!
     if host.native_corner_shown(Corner::TopRight) {
         let badges = cs.buffs.summary_badges();
-        let bw = 152.0;
+        let bw = 154.0;
         let bx = sw - bw - 8.0;
         let bh = if badges.is_empty() { 22.0 } else { 35.0 };
-        draw_slant(batch, [bx, 8.0, bw, bh], -4.0, 0xDE0B_1120);
-        batch.fill([bx + 2.0, 8.0, bw - 6.0, 1.5], COL_CYAN);
+        draw_round_box(batch, [bx, 8.0, bw, bh], 7.0, COL_SURFACE, Some(COL_CYAN));
         batch.text(
             &format!("◆ POKEBEASTS  {}/{}", cs.caught.len(), SPECIES.len()),
-            [bx + 6.0, 12.0],
+            [bx + 9.0, 14.0],
             COL_CYAN,
             true,
         );
         if !badges.is_empty() {
             let line = badges.into_iter().take(3).collect::<Vec<_>>().join(" ");
-            batch.text(&line, [bx + 6.0, 23.0], COL_GOLD, true);
+            batch.text(&line, [bx + 9.0, 26.0], COL_GOLD, true);
         }
 
         let mut ny = 8.0 + bh + 4.0;
         if !cs.duel_status.is_empty() {
-            draw_slant(batch, [bx, ny, bw, 16.0], -3.0, 0xE63B_0D18);
-            batch.text(&cs.duel_status, [bx + 6.0, ny + 4.0], COL_CRIMSON, true);
-            ny += 19.0;
+            draw_round_box(batch, [bx, ny, bw, 17.0], 6.0, 0xE63A_0C17, Some(COL_CRIMSON));
+            batch.text(&cs.duel_status, [bx + 8.0, ny + 4.5], COL_CRIMSON, true);
+            ny += 20.0;
         }
         if !cs.incoming_trade.is_empty() || !cs.incoming_duel.is_empty() {
-            draw_slant(batch, [bx, ny, bw, 16.0], -3.0, 0xE63B_2A08);
+            draw_round_box(batch, [bx, ny, bw, 17.0], 6.0, 0xE63B_2A08, Some(COL_GOLD));
             let msg = if !cs.incoming_duel.is_empty() {
                 format!("⚔ Reto {} · [R]", trunc(&cs.incoming_duel, 8))
             } else {
                 "⇄ Trade entrante · [R]".to_owned()
             };
-            batch.text(&msg, [bx + 6.0, ny + 4.0], COL_GOLD, true);
-            ny += 19.0;
+            batch.text(&msg, [bx + 8.0, ny + 4.5], COL_GOLD, true);
+            ny += 20.0;
         }
 
-        // Nearby Rare / Shiny / Wild Alpha Boss Radar!
         if let Some((radar_col, radar_txt)) = find_radar_ping(host, &cs.nearby_bars) {
-            draw_slant(batch, [bx, ny, bw, 16.0], -3.0, 0xE614_0E29);
-            batch.fill([bx + 2.0, ny, 2.5, 16.0], radar_col);
-            batch.text(&radar_txt, [bx + 7.0, ny + 4.0], radar_col, true);
+            draw_round_box(batch, [bx, ny, bw, 17.0], 6.0, 0xE614_0F2A, Some(radar_col));
+            batch.text(&radar_txt, [bx + 8.0, ny + 4.5], radar_col, true);
         }
     }
 
-    // 7) Mount Telemetry Pill above Hotbar when riding!
+    // 7) Rounded Mount Telemetry Pill above Hotbar when riding!
     if let Some(rslot) = cs.riding_slot
         && let Some(b) = cs.party.get(usize::from(rslot))
     {
         let txt = match b.mount_kind() {
-            MountKind::Flying => format!("✈ {} · [ESP]↑ [SHIFT]↓ [CTRL]Turbo [B]Hab [M]Bajar", trunc(&b.name, 10)),
-            MountKind::Aquatic => format!("🌊 {} · [CTRL]Turbo [B]Hab [M]Bajar", trunc(&b.name, 12)),
-            _ => format!("⚡ {} · [ESP]Salto [CTRL]Turbo [B]Hab [M]Bajar", trunc(&b.name, 12)),
+            MountKind::Flying => format!("✈ {} · WASD+Mira · [ESP]Subir · [CTRL]Turbo · [M]Bajar", trunc(&b.name, 10)),
+            MountKind::Aquatic => format!("🌊 {} · WASD+Mira · [ESP]Subir · [CTRL]Turbo · [M]Bajar", trunc(&b.name, 10)),
+            _ => format!("⚡ {} · WASD · [ESP]Saltar · [CTRL]Turbo · [M]Bajar", trunc(&b.name, 11)),
         };
-        let mw = (batch.text_width(&txt) + 22.0).clamp(180.0, sw - 24.0);
+        let mw = (batch.text_width(&txt) + 22.0).clamp(184.0, sw - 24.0);
         let mx = (sw - mw) * 0.5;
         let my = sh - 60.0;
         let col = if b.mount_kind() == MountKind::Flying {
@@ -997,23 +966,21 @@ pub fn render_hud_post(host: &dyn ClientHost, batch: &mut dyn DrawContext) {
         } else {
             COL_EMERALD
         };
-        draw_slant(batch, [mx, my, mw, 18.0], 4.0, 0xE40B_1222);
-        batch.fill([mx + 4.0, my, mw - 4.0, 1.5], col);
+        draw_round_box(batch, [mx, my, mw, 18.0], 7.0, COL_SURFACE, Some(col));
         let tw = batch.text_width(&txt);
-        batch.text(&txt, [mx + (mw - tw) * 0.5 + 2.0, my + 5.5], COL_TEXT, true);
+        batch.text(&txt, [mx + (mw - tw) * 0.5, my + 5.0], COL_TEXT, true);
     }
 
-    // 8) Top-Center Animated Smash Toast Banner
+    // 8) Top-Center Rounded Toast Banner
     if let Some(ref t) = cs.toast {
-        let tw_max = batch.text_width(&t.title).max(batch.text_width(&t.subtitle)) + 26.0;
-        let w = tw_max.clamp(170.0, (sw - 40.0).max(180.0));
+        let tw_max = batch.text_width(&t.title).max(batch.text_width(&t.subtitle)) + 28.0;
+        let w = tw_max.clamp(174.0, (sw - 40.0).max(180.0));
         let x = (sw - w) * 0.5;
-        draw_slant(batch, [x, 10.0, w, 30.0], 5.0, 0xEA0C_1222);
-        batch.fill([x + 5.0, 10.0, w - 5.0, 2.0], t.color);
-        let tx1 = x + 3.0 + (w - batch.text_width(&t.title)) * 0.5;
-        let tx2 = x + 3.0 + (w - batch.text_width(&t.subtitle)) * 0.5;
+        draw_round_box(batch, [x, 10.0, w, 32.0], 8.0, COL_SURFACE, Some(t.color));
+        let tx1 = x + (w - batch.text_width(&t.title)) * 0.5;
+        let tx2 = x + (w - batch.text_width(&t.subtitle)) * 0.5;
         batch.text(&t.title, [tx1, 15.0], t.color, true);
-        batch.text(&t.subtitle, [tx2, 26.0], COL_TEXT, true);
+        batch.text(&t.subtitle, [tx2, 26.5], COL_TEXT, true);
     }
 }
 
@@ -1060,8 +1027,7 @@ fn find_radar_ping(host: &dyn ClientHost, bars: &[NearbyBarInfo]) -> Option<(u32
     Some((col, format!("{tag} {} {arrow} {dist}m", trunc(&b.name, 11))))
 }
 
-/// Silky-smooth, compact, non-invasive Smash-themed floating health bars!
-/// Uses live 20Hz client entity tracking + `partial_tick` + exponential frame smoothing (60-120 FPS).
+/// Crystal-clear, smooth 60-120 FPS ROUNDED Floating Health Bars with ALWAYS-visible HP numbers!
 fn render_floating_health_bars(
     host: &dyn ClientHost,
     batch: &mut dyn DrawContext,
@@ -1084,104 +1050,117 @@ fn render_floating_health_bars(
             let dz = world_pos[2] - cp[2];
             (dx * dx + dy * dy + dz * dz).sqrt()
         });
-        // Never block camera face (e.g. currently ridden mount!)
-        if dist < 1.15 {
+        if dist < 1.15 || dist > 30.0 {
             continue;
         }
         let Some(ndc) = host.project(world_pos) else {
             continue;
         };
-        if ndc[2] <= 0.0 || ndc[0].abs() > 1.04 || ndc[1].abs() > 1.04 {
+        if ndc[2] <= 0.0 || ndc[0].abs() > 1.03 || ndc[1].abs() > 1.03 {
             continue;
         }
         let sx = (ndc[0] + 1.0) * 0.5 * sw;
         let sy = (1.0 - ndc[1]) * 0.5 * sh;
 
-        let (accent, hp_top, hp_bot) = match bar.relation {
-            BarRelation::OwnBeast => (COL_EMERALD, 0xFF4A_DE80, 0xFF15_803D),
-            BarRelation::AllyBeast => (COL_CYAN, 0xFF38_BDF8, 0xFF03_69A1),
-            BarRelation::WildBoss => (COL_VIOLET, 0xFFD9_46EF, 0xFF7E_22CE),
-            BarRelation::WildHostile => (COL_CRIMSON, 0xFFFF_4655, 0xFFB9_1C1C),
-            BarRelation::WildAnimal => (0xFF2D_D4BF, 0xFF2D_D4BF, 0xFF0F_766E),
-        };
         let ratio = (bar.hp / bar.max_hp.max(1.0)).clamp(0.0, 1.0);
+        let (border_col, hp_col) = match bar.relation {
+            BarRelation::OwnBeast => (COL_EMERALD, if ratio > 0.35 { COL_EMERALD } else { COL_GOLD }),
+            BarRelation::AllyBeast => (COL_CYAN, COL_CYAN),
+            BarRelation::WildBoss => (COL_VIOLET, 0xFFD9_46EF),
+            BarRelation::WildHostile => (COL_CRIMSON, if ratio > 0.5 { COL_CRIMSON } else if ratio > 0.25 { COL_ORANGE } else { COL_GOLD }),
+            BarRelation::WildAnimal => (0xFF2D_D4BF, if ratio > 0.5 { 0xFF34_D399 } else if ratio > 0.25 { COL_GOLD } else { COL_CRIMSON }),
+        };
+
         let focused = crosshair_eid == Some(bar.entity_id)
             || bar.relation == BarRelation::WildBoss
             || bar.catch_pct > 0
             || !bar.alert.is_empty();
 
-        // Distant non-focused mobs: ultra-minimal non-invasive 42x6 micro-bar!
-        if dist > 15.5 && !focused {
-            let w = 42.0;
-            let h = 6.0;
+        // Distant non-focused mobs: super compact rounded pill STILL showing exact HP numbers!
+        if dist > 17.5 && !focused {
+            let hp_num = format!("{:.0}/{:.0}", bar.hp.ceil(), bar.max_hp.ceil());
+            let w = (batch.text_width(&hp_num) + 18.0).clamp(50.0, 74.0);
+            let h = 14.5;
             let x = sx - w * 0.5;
             let y = sy - h;
-            draw_slant(batch, [x, y, w, h], 1.5, 0xB808_0D1A);
-            batch.fill([x + 1.5, y + 1.5, 2.0, 3.0], bar.element.color());
-            draw_bar(batch, [x + 4.5, y + 1.5, w - 6.0, 3.0], ratio, hp_top, hp_bot);
+            draw_round_box(batch, [x, y, w, h], 4.5, 0xCC0A_101E, Some((border_col & 0x00FF_FFFF) | 0xAA00_0000));
+            draw_round_bar(batch, [x + 4.0, y + 8.5, w - 8.0, 4.0], ratio, hp_col);
+            let nw = batch.text_width(&hp_num);
+            batch.text(&hp_num, [x + (w - nw) * 0.5, y + 1.0], COL_TEXT, true);
             continue;
         }
 
         let badge = if bar.relation == BarRelation::WildBoss {
-            "♛"
+            "♛ "
         } else if bar.shiny {
-            "★"
+            "★ "
         } else if bar.rank >= 2 {
-            "✦"
+            "✦ "
         } else if bar.rank == 1 {
-            "◆"
+            "◆ "
         } else {
             ""
         };
 
-        if focused {
-            // Focused / Boss / Holding Pokéball: crisp Smash info pill (compact, never bulky!)
-            let header = if bar.catch_pct > 0 {
-                format!("{badge}{} N{} · {}%", trunc(&bar.name, 10), bar.level, bar.catch_pct)
-            } else {
-                format!("{badge}{} N{} · {:.0}/{:.0}", trunc(&bar.name, 9), bar.level, bar.hp, bar.max_hp)
-            };
-            let w = (batch.text_width(&header) + 14.0).clamp(76.0, 124.0);
-            let h = 15.5;
-            let x = sx - w * 0.5;
-            let y = sy - h;
-
-            if !bar.alert.is_empty() {
-                let aw = batch.text_width(&bar.alert) + 8.0;
-                draw_slant(batch, [sx - aw * 0.5, y - 11.5, aw, 10.5], 2.0, 0xE67F_1D1D);
-                batch.text(&bar.alert, [sx - aw * 0.5 + 4.5, y - 10.0], COL_GOLD, true);
-            }
-
-            draw_slant(batch, [x, y, w, h], 2.5, 0xCC0A_101E);
-            batch.fill([x + 2.5, y, w - 2.5, 1.2], accent);
-            batch.fill([x + 2.5, y + 2.5, 2.2, 6.0], bar.element.color());
-            let name_col = if bar.shiny {
-                COL_GOLD
-            } else if bar.relation == BarRelation::WildBoss {
-                COL_VIOLET
-            } else {
-                COL_TEXT
-            };
-            batch.text(&header, [x + 7.0, y + 2.0], name_col, true);
-            draw_bar(batch, [x + 2.5, y + 11.0, w - 5.0, 3.5], ratio, hp_top, hp_bot);
+        let left_lbl = format!("{badge}{} N{}", trunc(&bar.name, 9), bar.level);
+        let right_lbl = format!("{:.0}/{:.0}", bar.hp.ceil(), bar.max_hp.ceil());
+        let lw = batch.text_width(&left_lbl);
+        let rw = batch.text_width(&right_lbl);
+        let catch_badge = if bar.catch_pct > 0 {
+            format!("⚡{}%", bar.catch_pct)
         } else {
-            // Standard close bar: slim, refined 12px-tall Smash pill (zero clutter!)
-            let header = format!("{badge}{} N{}", trunc(&bar.name, 8), bar.level);
-            let w = (batch.text_width(&header) + 12.0).clamp(56.0, 86.0);
-            let h = 12.5;
-            let x = sx - w * 0.5;
-            let y = sy - h;
+            String::new()
+        };
+        let cbw = if catch_badge.is_empty() { 0.0 } else { batch.text_width(&catch_badge) + 8.0 };
 
-            draw_slant(batch, [x, y, w, h], 2.0, 0xB809_0E1C);
-            batch.fill([x + 2.0, y, w - 2.0, 1.0], (accent & 0x00FF_FFFF) | 0xCC00_0000);
-            batch.fill([x + 2.0, y + 2.0, 2.0, 5.0], bar.element.color());
-            batch.text(&header, [x + 6.0, y + 1.2], if bar.shiny { COL_GOLD } else { COL_TEXT }, true);
-            draw_bar(batch, [x + 2.0, y + 9.0, w - 4.0, 2.8], ratio, hp_top, hp_bot);
+        let w = (lw + rw + 22.0 + cbw).clamp(84.0, 146.0);
+        let h = 20.0;
+        let x = sx - w * 0.5;
+        let y = sy - h;
+
+        // Ability warning above wild monster
+        if !bar.alert.is_empty() {
+            let aw = batch.text_width(&bar.alert) + 12.0;
+            draw_round_box(batch, [sx - aw * 0.5, y - 13.0, aw, 11.5], 4.5, 0xEE7F_1D1D, Some(COL_GOLD));
+            batch.text(&bar.alert, [sx - aw * 0.5 + 6.0, y - 11.2], COL_GOLD, true);
         }
+
+        // Sleek rounded obsidian pill card with glowing accent border!
+        draw_round_box(batch, [x, y, w, h], 6.0, 0xD80A_101F, Some(border_col));
+
+        // Element round dot + Name + Level on left, ALWAYS visible crisp HP/MAX on right!
+        draw_capsule_shape(batch, [x + 4.5, y + 4.0, 4.0, 4.0], bar.element.color());
+        let name_col = if bar.shiny {
+            COL_GOLD
+        } else if bar.relation == BarRelation::WildBoss {
+            COL_VIOLET
+        } else {
+            COL_TEXT
+        };
+        batch.text(&left_lbl, [x + 10.5, y + 2.2], name_col, true);
+
+        let hp_txt_col = if ratio > 0.5 {
+            COL_EMERALD
+        } else if ratio > 0.25 {
+            COL_GOLD
+        } else {
+            COL_CRIMSON
+        };
+        batch.text(&right_lbl, [x + w - rw - cbw - 5.0, y + 2.2], hp_txt_col, true);
+
+        // Optional golden rounded catch % pill when holding a Pokéball!
+        if !catch_badge.is_empty() {
+            let cx = x + w - cbw - 3.0;
+            draw_round_box(batch, [cx, y + 2.0, cbw, 9.0], 3.5, 0xEE42_2A04, Some(COL_GOLD));
+            batch.text(&catch_badge, [cx + 4.0, y + 2.6], COL_GOLD, true);
+        }
+
+        // Smooth glossy rounded HP capsule bar at bottom!
+        draw_round_bar(batch, [x + 4.5, y + 12.0, w - 9.0, 5.2], ratio, hp_col);
     }
 }
 
-// === Cinematic Overlay 1: Nightfall Multiplayer (Heroic OR Scared/Huddle Mode!) ===
+// === Cinematic Overlay 1: Nightfall Multiplayer (Heroic OR Scared/Huddle!) ===
 fn render_nightfall_overlay(
     batch: &mut dyn DrawContext,
     sw: f32,
@@ -1195,7 +1174,6 @@ fn render_nightfall_overlay(
     let any_huddled = cin.players.iter().any(|p| p.huddled);
 
     if cin.scared_mode {
-        // Nervous crimson/indigo vignette edges + trembling alert cinema bars!
         batch.fill([0.0, 0.0, sw, sh], 0x261B_0512);
         batch.fill([0.0, 0.0, sw, bar_h], 0xF20D_050C);
         batch.fill([0.0, bar_h - 2.0, sw, 2.0], COL_CRIMSON);
@@ -1234,7 +1212,7 @@ fn render_nightfall_overlay(
             let cx = start_x + (i as f32) * (card_w + gap);
             let is_scared_p = p.stance > 0 || p.lead_kind.is_empty();
             let accent = if is_scared_p { COL_CRIMSON } else { COL_CYAN };
-            draw_smash_card(batch, [cx, cy, card_w, ch], true, false, accent);
+            draw_round_card(batch, [cx, cy, card_w, ch], true, false, accent);
 
             if !is_scared_p {
                 let sp_sc = find_species(&p.lead_kind).map_or(18.0, |s| s.gui_scale) * 0.52;
@@ -1265,7 +1243,6 @@ fn render_nightfall_overlay(
                     true,
                 );
             } else {
-                // Scared / No-Beast defensive stance card (Sword or Bare Fists + Huddled badge!)
                 let icon = if p.stance == 1 { "⚔" } else { "✊" };
                 let stance_lbl = if p.stance == 1 { "ESPADA LISTA" } else { "A PUÑO LIMPIO" };
                 batch.text(icon, [cx + 12.0, cy + ch * 0.34], COL_GOLD, true);
@@ -1278,7 +1255,7 @@ fn render_nightfall_overlay(
     }
 }
 
-// === Cinematic Overlay 2: Capture Shake & Smash Victory/PC Card ===
+// === Cinematic Overlay 2: Rounded Capture Shake & Victory Card ===
 fn render_capture_overlay(
     batch: &mut dyn DrawContext,
     sw: f32,
@@ -1296,7 +1273,6 @@ fn render_capture_overlay(
     };
 
     if cap.stage == 0 {
-        // Dramatic thin cinema letterbox + bottom Smash capture status bar + 3 pulsing shake orbs!
         let bh = (sh * 0.09).clamp(18.0, 28.0);
         batch.fill([0.0, 0.0, sw, bh], 0xDC06_0913);
         batch.fill([0.0, sh - bh - 16.0, sw, bh + 16.0], 0xDC06_0913);
@@ -1306,7 +1282,6 @@ fn render_capture_overlay(
         let tw = batch.text_width(&title);
         batch.text(&title, [(sw - tw) * 0.5, sh - bh - 9.0], COL_TEXT, true);
 
-        // 3 animated shake pips!
         let dot_y = sh - bh + 4.0;
         let pulse = (prog * std::f32::consts::TAU).sin() * 2.0;
         for s in 1..=3u8 {
@@ -1314,26 +1289,15 @@ fn render_capture_overlay(
             let active = s <= cap.shakes;
             let col = if active { ball_col } else { 0x6647_5569 };
             let off = if s == cap.shakes { pulse } else { 0.0 };
-            draw_slant(batch, [dx - 5.0 + off, dot_y, 10.0, 6.0], 2.0, col);
+            draw_capsule_shape(batch, [dx - 5.0 + off, dot_y, 10.0, 6.0], col);
         }
     } else if cap.stage == 1 || cap.stage == 2 {
-        // Smash Bros Ultimate Victory Splash Card!
         let dest_col = if cap.stage == 2 { COL_CYAN } else { COL_GOLD };
-        let cw = 236.0_f32.min(sw - 24.0);
+        let cw = 242.0_f32.min(sw - 24.0);
         let ch = 64.0;
         let cx = (sw - cw) * 0.5;
         let cy = sh * 0.14;
-        // Dramatic diagonal energy slash behind the card
-        batch.quad(
-            [
-                [0.0, cy + 16.0],
-                [sw, cy + 4.0],
-                [sw, cy + ch - 4.0],
-                [0.0, cy + ch - 16.0],
-            ],
-            (dest_col & 0x00FF_FFFF) | 0x3300_0000,
-        );
-        draw_smash_card(batch, [cx, cy, cw, ch], true, false, dest_col);
+        draw_round_box(batch, [cx, cy, cw, ch], 10.0, COL_SURFACE_HI, Some(dest_col));
         let sp_sc = find_species(&cap.target_kind).map_or(18.0, |s| s.gui_scale) * 0.62;
         let _ = batch.entity(
             &GuiEntity::kind(&cap.target_kind),
@@ -1357,12 +1321,10 @@ fn render_capture_overlay(
         };
         batch.text(&dest, [cx + 64.0, cy + 42.0], COL_EMERALD, true);
     } else {
-        // Escaped brief Smash flash
-        let w = 196.0;
+        let w = 204.0;
         let x = (sw - w) * 0.5;
         let y = sh * 0.16;
-        draw_slant(batch, [x, y, w, 28.0], 5.0, 0xEA2B_0912);
-        batch.fill([x + 5.0, y, w - 5.0, 2.0], COL_CRIMSON);
+        draw_round_box(batch, [x, y, w, 30.0], 8.0, 0xEA2B_0912, Some(COL_CRIMSON));
         let msg = format!("✕ {} SE ESCAPÓ", trunc(&cap.target_name, 14));
         let tw = batch.text_width(&msg);
         batch.text(&msg, [x + (w - tw) * 0.5, y + 6.0], COL_CRIMSON, true);
@@ -1372,7 +1334,7 @@ fn render_capture_overlay(
     }
 }
 
-// === Cinematic Overlay 3: Smash Bros Ultimate 1v1 Duel "VS" Clash! ===
+// === Cinematic Overlay 3: 1v1 Duel "VS" Clash ===
 fn render_vs_banner_overlay(
     batch: &mut dyn DrawContext,
     sw: f32,
@@ -1385,22 +1347,13 @@ fn render_vs_banner_overlay(
     let bh = 86.0;
     let mid = sw * 0.5;
 
-    // Dramatic diagonal Red vs Blue Smash split!
-    batch.quad(
-        [[0.0, cy], [mid + 12.0, cy], [mid - 12.0, cy + bh], [0.0, cy + bh]],
-        0xDD8C_1124,
-    );
-    batch.quad(
-        [[mid + 12.0, cy], [sw, cy], [sw, cy + bh], [mid - 12.0, cy + bh]],
-        0xDD0D_3B82,
-    );
-    // Razor white-gold diagonal lightning seam
+    batch.quad([[0.0, cy], [mid + 12.0, cy], [mid - 12.0, cy + bh], [0.0, cy + bh]], 0xDD8C_1124);
+    batch.quad([[mid + 12.0, cy], [sw, cy], [sw, cy + bh], [mid - 12.0, cy + bh]], 0xDD0D_3B82);
     batch.quad(
         [[mid + 10.0, cy - 6.0], [mid + 16.0, cy - 6.0], [mid - 8.0, cy + bh + 6.0], [mid - 14.0, cy + bh + 6.0]],
         COL_GOLD,
     );
 
-    // Left fighter 3D + label
     if !vs.left_kind.is_empty() {
         let sc = find_species(&vs.left_kind).map_or(20.0, |s| s.gui_scale) * 0.80;
         let _ = batch.entity(
@@ -1416,7 +1369,6 @@ fn render_vs_banner_overlay(
     batch.text(&vs.left_player, [mid - 90.0, cy + 20.0], COL_GOLD, true);
     batch.text(&vs.left_beast, [mid - 90.0, cy + 38.0], COL_TEXT, true);
 
-    // Right fighter 3D + label
     if !vs.right_kind.is_empty() {
         let sc = find_species(&vs.right_kind).map_or(20.0, |s| s.gui_scale) * 0.80;
         let _ = batch.entity(
@@ -1432,12 +1384,11 @@ fn render_vs_banner_overlay(
     batch.text(&vs.right_player, [mid + 24.0, cy + 20.0], COL_CYAN, true);
     batch.text(&vs.right_beast, [mid + 24.0, cy + 38.0], COL_TEXT, true);
 
-    // Center "VS" Smash badge
-    draw_slant(batch, [mid - 20.0, cy + bh * 0.5 - 12.0, 40.0, 24.0], 4.0, 0xFF0A_0D18);
+    draw_round_box(batch, [mid - 22.0, cy + bh * 0.5 - 12.0, 44.0, 24.0], 7.0, 0xFF0A_0D18, Some(COL_GOLD));
     batch.text("⚡VS⚡", [mid - 14.0, cy + bh * 0.5 - 4.0], COL_GOLD, true);
 }
 
-// === Responsive Main 5-Tab Smash Bros Ultimate Screen & Dedicated Healing Machine Screen ===
+// === Responsive Rounded 5-Tab Main Screen & Healing Machine Screen ===
 struct Layout {
     px: f32,
     py: f32,
@@ -1446,8 +1397,8 @@ struct Layout {
 }
 
 fn main_layout(sw: f32, sh: f32) -> Layout {
-    let pw = (sw - 14.0).clamp(360.0, 504.0);
-    let ph = (sh - 12.0).clamp(210.0, 296.0);
+    let pw = (sw - 16.0).clamp(368.0, 508.0);
+    let ph = (sh - 14.0).clamp(212.0, 296.0);
     Layout {
         px: (sw - pw) * 0.5,
         py: (sh - ph) * 0.5,
@@ -1458,8 +1409,8 @@ fn main_layout(sw: f32, sh: f32) -> Layout {
 
 fn tab_rects(l: &Layout) -> [(MainTab, [f32; 4]); 5] {
     let start_x = l.px + 72.0;
-    let avail = (l.pw - 102.0).max(200.0);
-    let gap = 3.0;
+    let avail = (l.pw - 104.0).max(200.0);
+    let gap = 4.0;
     let tw = (avail - gap * 4.0) / 5.0;
     let tabs = [
         MainTab::Team,
@@ -1470,7 +1421,7 @@ fn tab_rects(l: &Layout) -> [(MainTab, [f32; 4]); 5] {
     ];
     let mut out = [(MainTab::Team, [0.0; 4]); 5];
     for (i, t) in tabs.iter().enumerate() {
-        out[i] = (*t, [start_x + (i as f32) * (tw + gap), l.py + 4.0, tw, 18.0]);
+        out[i] = (*t, [start_x + (i as f32) * (tw + gap), l.py + 6.0, tw, 18.0]);
     }
     out
 }
@@ -1483,12 +1434,11 @@ pub fn render_screen_post(host: &dyn ClientHost, batch: &mut dyn DrawContext, mo
         (st.screen_mode, st.clone_for_render())
     };
 
-    // Detect hover transitions so UI hover click plays crisply once per widget!
     let hover_id = compute_hover_id(mode, sw, sh, mouse, &cs);
     {
         let mut st = state().lock().unwrap();
         if hover_id != 0 && hover_id != st.last_hover_id {
-            let sp = SoundPlay::ui("poke_beasts:ui.hover").with_volume(0.30).with_pitch(1.06);
+            let sp = SoundPlay::ui("poke_beasts:ui.hover").with_volume(0.28).with_pitch(1.06);
             let _ = host.play_local_sound(&sp, 0);
         }
         st.last_hover_id = hover_id;
@@ -1499,41 +1449,35 @@ pub fn render_screen_post(host: &dyn ClientHost, batch: &mut dyn DrawContext, mo
         return;
     }
 
-    // Smash Ultimate dark arena backdrop
-    batch.fill_gradient([0.0, 0.0, sw, sh], 0xC804_0710, 0xDC0A_0F20);
+    batch.fill_gradient([0.0, 0.0, sw, sh], 0xC604_0710, 0xDA0A_0F20);
 
     let l = main_layout(sw, sh);
-    draw_smash_panel(
-        batch,
-        [l.px, l.py, l.pw, l.ph],
-        Some(("poke_beasts:gui/smash_bg", [0.0, 0.0, 256.0, 144.0])),
-        COL_CYAN,
-        Some(COL_CRIMSON),
-    );
+    if !batch.sprite("poke_beasts:gui/smash_bg", [0.0, 0.0, 256.0, 144.0], [l.px, l.py, l.pw, l.ph], None) {
+        draw_round_box(batch, [l.px, l.py, l.pw, l.ph], 10.0, COL_SURFACE, Some(COL_CYAN));
+    }
 
-    // Top Smash Header Bar
-    batch.fill([l.px + 1.0, l.py + 2.0, l.pw - 2.0, 22.0], 0xE209_0F20);
-    draw_slant(batch, [l.px + 4.0, l.py + 4.0, 62.0, 18.0], 4.0, COL_CRIMSON);
-    batch.text("POKEBEAST", [l.px + 10.0, l.py + 9.0], 0xFFFF_FFFF, true);
+    // Sleek Rounded Top Brand Pill (zero stray corner triangles!)
+    draw_round_box(batch, [l.px + 8.0, l.py + 6.0, 58.0, 18.0], 5.5, COL_CRIMSON, Some(0xFFFF_8FA0));
+    batch.text("POKEBEAST", [l.px + 12.0, l.py + 11.0], 0xFFFF_FFFF, true);
 
     let trects = tab_rects(&l);
-    let compact = l.pw < 445.0;
+    let compact = l.pw < 450.0;
     let tab_labels = [
-        (if compact { format!("EQUIP({})", cs.party.len()) } else { format!("LUCHADORES({})", cs.party.len()) }, COL_EMERALD),
-        (if compact { format!("PC({})", cs.pc.len()) } else { format!("CAJA PC({})", cs.pc.len()) }, COL_CYAN),
-        (if compact { format!("DEX {}/{}", cs.caught.len(), SPECIES.len()) } else { format!("BESTIARIO {}", cs.caught.len()) }, COL_GOLD),
+        (if compact { format!("EQUIP {}", cs.party.len()) } else { format!("EQUIPO ({})", cs.party.len()) }, COL_EMERALD),
+        (if compact { format!("PC ({})", cs.pc.len()) } else { format!("CAJA PC ({})", cs.pc.len()) }, COL_CYAN),
+        (if compact { format!("DEX {}", cs.caught.len()) } else { format!("BESTIARIO {}", cs.caught.len()) }, COL_GOLD),
         ("RECETAS".to_owned(), COL_ORANGE),
         ("GUÍA".to_owned(), COL_VIOLET),
     ];
     for (i, (t, r)) in trects.iter().enumerate() {
-        draw_smash_tab(batch, *r, &tab_labels[i].0, tab_labels[i].1, cs.tab == *t, in_rect(mouse, *r));
+        draw_round_tab(batch, *r, &tab_labels[i].0, tab_labels[i].1, cs.tab == *t, in_rect(mouse, *r));
     }
 
-    let close_r = [l.px + l.pw - 24.0, l.py + 4.0, 19.0, 18.0];
-    draw_smash_btn(batch, close_r, "×", COL_CRIMSON, in_rect(mouse, close_r), true);
+    let close_r = [l.px + l.pw - 26.0, l.py + 6.0, 18.0, 18.0];
+    draw_round_btn(batch, close_r, "×", COL_CRIMSON, in_rect(mouse, close_r), true);
 
-    let by = l.py + 27.0;
-    let bh = l.ph - 32.0;
+    let by = l.py + 30.0;
+    let bh = l.ph - 36.0;
 
     match cs.tab {
         MainTab::Team => render_tab_team(batch, &l, by, bh, mouse, &cs),
@@ -1553,23 +1497,23 @@ fn render_tab_team(
     cs: &ClientStateRender,
 ) {
     let left_w = (l.pw * 0.43).clamp(164.0, 214.0);
-    let card_w = (left_w - 5.0) * 0.5;
+    let card_w = (left_w - 6.0) * 0.5;
     let card_h = ((bh - 10.0) / 3.0).floor().max(54.0);
 
     for slot in 0..MAX_PARTY {
         let col = (slot % 2) as f32;
         let row = (slot / 2) as f32;
-        let r = [l.px + 8.0 + col * (card_w + 5.0), by + 2.0 + row * (card_h + 4.0), card_w, card_h];
+        let r = [l.px + 10.0 + col * (card_w + 6.0), by + 2.0 + row * (card_h + 4.0), card_w, card_h];
         let sel = slot == cs.selected_slot;
         let hov = in_rect(mouse, r);
         if let Some(b) = cs.party.get(slot) {
             let ac = if b.shiny { COL_GOLD } else { b.element().color() };
-            draw_smash_card(batch, r, sel, hov, ac);
+            draw_round_card(batch, r, sel, hov, ac);
             let sp_sc = find_species(&b.kind).map_or(17.0, |s| s.gui_scale) * (card_h / 128.0);
             let _ = batch.entity(
                 &make_gui_entity(&b.kind, &b.variant),
                 GuiEntityView::new(
-                    [r[0] + 4.0, r[1] + 4.0, r[0] + 36.0, r[1] + card_h - 12.0],
+                    [r[0] + 4.0, r[1] + 4.0, r[0] + 36.0, r[1] + card_h - 14.0],
                     sp_sc,
                     0.06,
                     GuiEntityLook::Turned {
@@ -1579,8 +1523,8 @@ fn render_tab_team(
                 ),
             );
             let star = if b.shiny { "★" } else { "" };
-            batch.text(&format!("{star}{}", trunc(&b.name, 7)), [r[0] + 38.0, r[1] + 6.0], if b.shiny { COL_GOLD } else { COL_TEXT }, true);
-            batch.text(&format!("Nv.{}", b.level), [r[0] + 38.0, r[1] + 17.0], COL_CYAN, true);
+            batch.text(&format!("{star}{}", trunc(&b.name, 8)), [r[0] + 38.0, r[1] + 6.0], if b.shiny { COL_GOLD } else { COL_TEXT }, true);
+            batch.text(&format!("Nv.{} · {:.0}/{:.0}", b.level, b.hp, b.max_hp), [r[0] + 38.0, r[1] + 17.0], COL_CYAN, false);
             let (st_txt, st_col) = if b.is_fainted() {
                 ("KO", COL_CRIMSON)
             } else if b.active {
@@ -1589,35 +1533,32 @@ fn render_tab_team(
                 ("LISTO", COL_MUTED)
             };
             batch.text(st_txt, [r[0] + 38.0, r[1] + 28.0], st_col, true);
-            draw_bar(
+            draw_round_bar(
                 batch,
-                [r[0] + 5.0, r[1] + card_h - 10.0, r[2] - 10.0, 6.0],
+                [r[0] + 6.0, r[1] + card_h - 10.5, r[2] - 12.0, 6.0],
                 b.hp / b.max_hp.max(1.0),
                 if b.is_fainted() { COL_CRIMSON } else { COL_EMERALD },
-                0xFF15_803D,
             );
         } else {
-            draw_smash_card(batch, r, false, false, 0x6633_4155);
-            batch.text("— Vacío —", [r[0] + (r[2] - 42.0) * 0.5, r[1] + card_h * 0.42], 0xFF47_5569, false);
+            draw_round_card(batch, r, false, false, 0x5533_4155);
+            let etw = batch.text_width("— Vacío —");
+            batch.text("— Vacío —", [r[0] + (r[2] - etw) * 0.5, r[1] + card_h * 0.42], 0xFF47_5569, false);
         }
     }
 
-    // Right Showcase & Smash Fighter Controls
-    let rx = l.px + left_w + 14.0;
-    let rw = l.pw - left_w - 22.0;
-    let rbox = [rx, by + 2.0, rw, bh - 4.0];
-    draw_smash_panel(batch, rbox, None, COL_BORDER, None);
+    // Right Rounded Inspector & Fighter Controls
+    let rx = l.px + left_w + 18.0;
+    let rw = l.pw - left_w - 28.0;
+    draw_round_box(batch, [rx, by + 2.0, rw, bh - 4.0], 8.0, COL_SURFACE, Some(COL_BORDER));
 
     if let Some(b) = cs.party.get(cs.selected_slot) {
         let el = b.element();
         let ac = if b.shiny { COL_GOLD } else { el.color() };
         let top_h = (bh * 0.44).clamp(78.0, 112.0);
-        let vw = (rw * 0.36).clamp(70.0, 96.0);
+        let vw = (rw * 0.36).clamp(70.0, 94.0);
 
-        // 3D Interactive Fighter Showcase (tracks mouse!)
-        let view_r = [rx + 6.0, by + 7.0, vw, top_h - 4.0];
-        batch.fill_gradient(view_r, 0xEE07_0C18, 0xEE15_223D);
-        draw_border(batch, view_r, ac);
+        let view_r = [rx + 7.0, by + 8.0, vw, top_h - 4.0];
+        draw_round_box(batch, view_r, 7.0, 0xEE07_0C18, Some(ac));
         let sp_sc = find_species(&b.kind).map_or(22.0, |s| s.gui_scale) * (top_h / 106.0);
         let _ = batch.entity(
             &make_gui_entity(&b.kind, &b.variant),
@@ -1629,26 +1570,20 @@ fn render_tab_team(
             ),
         );
 
-        // Right Fighter Stats & Visual Comparison Bars
-        let ix = rx + vw + 12.0;
-        let iw = rw - vw - 18.0;
+        let ix = rx + vw + 13.0;
+        let iw = rw - vw - 20.0;
         let star = if b.shiny { "★ " } else { "" };
-        batch.text(&format!("{star}{}", trunc(&b.name, 14)), [ix, by + 8.0], ac, true);
-        batch.text(
-            &format!("Nv.{} {} · {}", b.level, b.rank_badge(), el.label()),
-            [ix, by + 19.0],
-            COL_TEXT,
-            true,
-        );
-        batch.text(&format!("{} · {}", b.nature.label(), b.mount_kind().label()), [ix, by + 29.0], COL_MUTED, false);
+        batch.text(&format!("{star}{}", trunc(&b.name, 14)), [ix, by + 9.0], ac, true);
+        batch.text(&format!("Nv.{} {} · {}", b.level, b.rank_badge(), el.label()), [ix, by + 19.5], COL_TEXT, true);
+        batch.text(&format!("{} · {}", b.nature.label(), b.mount_kind().label()), [ix, by + 29.5], COL_MUTED, false);
 
-        // Visual stat comparison bars (HP, ATQ, VEL)!
+        // Rounded capsule stat comparison bars with numbers!
         let bar_x = ix + 24.0;
         let bar_w = (iw - 26.0).max(40.0);
         batch.text("HP", [ix, by + 40.0], COL_EMERALD, true);
-        draw_bar(batch, [bar_x, by + 41.0, bar_w, 5.0], (b.max_hp / 160.0).clamp(0.08, 1.0), COL_EMERALD, 0xFF15_803D);
+        draw_round_bar(batch, [bar_x, by + 41.0, bar_w, 5.5], (b.max_hp / 160.0).clamp(0.10, 1.0), COL_EMERALD);
         batch.text("ATQ", [ix, by + 49.0], COL_CRIMSON, true);
-        draw_bar(batch, [bar_x, by + 50.0, bar_w, 5.0], (b.atk / 32.0).clamp(0.08, 1.0), COL_CRIMSON, 0xFFB9_1C1C);
+        draw_round_bar(batch, [bar_x, by + 50.0, bar_w, 5.5], (b.atk / 32.0).clamp(0.10, 1.0), COL_CRIMSON);
         let vel: f32 = match b.mount_kind() {
             MountKind::Flying => 1.38,
             MountKind::FastGround => 1.28,
@@ -1656,39 +1591,37 @@ fn render_tab_team(
             MountKind::Ground => 1.05,
         } * b.nature.speed_mult();
         batch.text("VEL", [ix, by + 58.0], COL_CYAN, true);
-        draw_bar(batch, [bar_x, by + 59.0, bar_w, 5.0], (vel / 1.65_f32).clamp(0.12, 1.0), COL_CYAN, 0xFF02_84C7);
+        draw_round_bar(batch, [bar_x, by + 59.0, bar_w, 5.5], (vel / 1.65_f32).clamp(0.14, 1.0), COL_CYAN);
 
-        batch.text(&format!("✦ {}", trunc(b.ability().name(), 15)), [ix, by + 68.0], COL_GOLD, true);
+        // Full Spanish ability name (no truncation!)
+        batch.text(&format!("✦ {}", b.ability().name()), [ix, by + 68.5], COL_GOLD, true);
 
-        // Nickname editor / Rename button right below top block
-        let nick_y = by + top_h + 6.0;
-        let nick_r = [rx + 6.0, nick_y, rw - 58.0, 16.0];
-        let up_r = [rx + rw - 48.0, nick_y, 20.0, 16.0];
-        let dn_r = [rx + rw - 26.0, nick_y, 20.0, 16.0];
+        let nick_y = by + top_h + 7.0;
+        let nick_r = [rx + 7.0, nick_y, rw - 60.0, 16.5];
+        let up_r = [rx + rw - 49.0, nick_y, 20.0, 16.5];
+        let dn_r = [rx + rw - 27.0, nick_y, 20.0, 16.5];
         if cs.editing_name {
-            batch.fill(nick_r, 0xFF0A_1224);
-            draw_border(batch, nick_r, COL_GOLD);
-            batch.text(&format!("{}_", cs.name_buf), [nick_r[0] + 4.0, nick_r[1] + 4.0], COL_GOLD, true);
+            draw_round_box(batch, nick_r, 5.0, 0xFF0A_1224, Some(COL_GOLD));
+            batch.text(&format!("{}_", cs.name_buf), [nick_r[0] + 6.0, nick_r[1] + 4.5], COL_GOLD, true);
         } else {
-            draw_smash_btn(batch, nick_r, "✎ Cambiar Apodo", COL_CYAN, in_rect(mouse, nick_r), true);
+            draw_round_btn(batch, nick_r, "✎ Cambiar Apodo", COL_CYAN, in_rect(mouse, nick_r), true);
         }
-        draw_smash_btn(batch, up_r, "▲", COL_BORDER, in_rect(mouse, up_r), cs.selected_slot > 0);
-        draw_smash_btn(batch, dn_r, "▼", COL_BORDER, in_rect(mouse, dn_r), cs.selected_slot + 1 < cs.party.len());
+        draw_round_btn(batch, up_r, "▲", COL_BORDER, in_rect(mouse, up_r), cs.selected_slot > 0);
+        draw_round_btn(batch, dn_r, "▼", COL_BORDER, in_rect(mouse, dn_r), cs.selected_slot + 1 < cs.party.len());
 
-        // Compact Responsive Action Rows (4 rows always fit!)
-        let rem_h = (bh - (top_h + 28.0)).max(72.0);
-        let rh = ((rem_h - 12.0) / 4.0).clamp(15.0, 21.0);
-        let r1 = nick_y + 19.0;
-        let r2 = r1 + rh + 3.0;
-        let r3 = r2 + rh + 3.0;
-        let r4 = r3 + rh + 3.0;
+        let rem_h = (bh - (top_h + 30.0)).max(72.0);
+        let rh = ((rem_h - 14.0) / 4.0).clamp(15.5, 21.0);
+        let r1 = nick_y + 20.0;
+        let r2 = r1 + rh + 3.5;
+        let r3 = r2 + rh + 3.5;
+        let r4 = r3 + rh + 3.5;
 
-        let btn_w = (rw - 16.0) * 0.5;
-        let ow = (rw - 20.0) / 3.0;
+        let btn_w = (rw - 18.0) * 0.5;
+        let ow = (rw - 22.0) / 3.0;
 
-        let b_dep = [rx + 6.0, r1, btn_w, rh];
-        let b_mnt = [rx + 10.0 + btn_w, r1, btn_w, rh];
-        draw_smash_btn(
+        let b_dep = [rx + 7.0, r1, btn_w, rh];
+        let b_mnt = [rx + 11.0 + btn_w, r1, btn_w, rh];
+        draw_round_btn(
             batch,
             b_dep,
             if b.active { "Guardar [G]" } else { "Sacar [G]" },
@@ -1696,38 +1629,41 @@ fn render_tab_team(
             in_rect(mouse, b_dep),
             !b.is_fainted(),
         );
-        draw_smash_btn(batch, b_mnt, "Montar [M]", COL_CYAN, in_rect(mouse, b_mnt), !b.is_fainted());
+        draw_round_btn(batch, b_mnt, "Montar [M]", COL_CYAN, in_rect(mouse, b_mnt), !b.is_fainted());
 
-        let b_atk = [rx + 6.0, r2, ow, rh];
-        let b_def = [rx + 10.0 + ow, r2, ow, rh];
-        let b_sty = [rx + 14.0 + ow * 2.0, r2, ow, rh];
-        draw_smash_btn(batch, b_atk, "⚔ Atq", COL_CRIMSON, b.order == BeastOrder::Attack || in_rect(mouse, b_atk), true);
-        draw_smash_btn(batch, b_def, "🛡 Def", COL_CYAN, b.order == BeastOrder::Defend || in_rect(mouse, b_def), true);
-        draw_smash_btn(batch, b_sty, "✋ Quieto", COL_GOLD, b.order == BeastOrder::Stay || in_rect(mouse, b_sty), true);
+        let b_atk = [rx + 7.0, r2, ow, rh];
+        let b_def = [rx + 11.0 + ow, r2, ow, rh];
+        let b_sty = [rx + 15.0 + ow * 2.0, r2, ow, rh];
+        draw_round_btn(batch, b_atk, "⚔ Atq", COL_CRIMSON, b.order == BeastOrder::Attack || in_rect(mouse, b_atk), true);
+        draw_round_btn(batch, b_def, "🛡 Def", COL_CYAN, b.order == BeastOrder::Defend || in_rect(mouse, b_def), true);
+        draw_round_btn(batch, b_sty, "✋ Quieto", COL_GOLD, b.order == BeastOrder::Stay || in_rect(mouse, b_sty), true);
 
-        let b_pc = [rx + 6.0, r3, btn_w, rh];
-        let b_rel = [rx + 10.0 + btn_w, r3, btn_w, rh];
-        draw_smash_btn(batch, b_pc, "💻 A Caja PC", COL_CYAN, in_rect(mouse, b_pc), cs.pc.len() < MAX_PC);
-        draw_smash_btn(batch, b_rel, "✕ Liberar", COL_CRIMSON, in_rect(mouse, b_rel), true);
+        let b_pc = [rx + 7.0, r3, btn_w, rh];
+        let b_rel = [rx + 11.0 + btn_w, r3, btn_w, rh];
+        draw_round_btn(batch, b_pc, "💻 A Caja PC", COL_CYAN, in_rect(mouse, b_pc), cs.pc.len() < MAX_PC);
+        draw_round_btn(batch, b_rel, "✕ Liberar", COL_CRIMSON, in_rect(mouse, b_rel), true);
 
-        let b_l = [rx + 6.0, r4, btn_w, rh];
-        let b_r = [rx + 10.0 + btn_w, r4, btn_w, rh];
+        let b_l = [rx + 7.0, r4, btn_w, rh];
+        let b_r = [rx + 11.0 + btn_w, r4, btn_w, rh];
         if !cs.incoming_trade.is_empty() {
-            draw_smash_btn(batch, b_l, "✓ Aceptar Trade", COL_EMERALD, in_rect(mouse, b_l), true);
-            draw_smash_btn(batch, b_r, "✕ Rechazar", COL_CRIMSON, in_rect(mouse, b_r), true);
+            draw_round_btn(batch, b_l, "✓ Aceptar Trade", COL_EMERALD, in_rect(mouse, b_l), true);
+            draw_round_btn(batch, b_r, "✕ Rechazar", COL_CRIMSON, in_rect(mouse, b_r), true);
         } else if !cs.incoming_duel.is_empty() {
-            draw_smash_btn(batch, b_l, "⚔ Aceptar Duelo", COL_GOLD, in_rect(mouse, b_l), true);
-            draw_smash_btn(batch, b_r, "✕ Rechazar", COL_CRIMSON, in_rect(mouse, b_r), true);
+            draw_round_btn(batch, b_l, "⚔ Aceptar Duelo", COL_GOLD, in_rect(mouse, b_l), true);
+            draw_round_btn(batch, b_r, "✕ Rechazar", COL_CRIMSON, in_rect(mouse, b_r), true);
         } else if let Some(peer) = cs.peers.first() {
-            draw_smash_btn(batch, b_l, &format!("⇄ {}", trunc(peer, 9)), COL_CYAN, in_rect(mouse, b_l), true);
-            draw_smash_btn(batch, b_r, &format!("⚔ {}", trunc(peer, 9)), COL_VIOLET, in_rect(mouse, b_r), true);
+            draw_round_btn(batch, b_l, &format!("⇄ {}", trunc(peer, 9)), COL_CYAN, in_rect(mouse, b_l), true);
+            draw_round_btn(batch, b_r, &format!("⚔ {}", trunc(peer, 9)), COL_VIOLET, in_rect(mouse, b_r), true);
         } else {
-            batch.text("✚ Cura solo en Máquina de Curación", [rx + 8.0, r4 + 4.0], COL_MUTED, false);
+            draw_round_box(batch, [rx + 7.0, r4, rw - 14.0, rh], 5.0, 0xAA0C_1A24, Some(0x664A_DE80));
+            let msg = "✚ Curación exclusiva en Máquina de Curación";
+            let mw = batch.text_width(msg);
+            batch.text(msg, [rx + (rw - mw) * 0.5, r4 + (rh - 8.0) * 0.5], COL_EMERALD, false);
         }
     } else {
-        batch.text("¡Lanza una Esfera a un animal o monstruo!", [rx + 12.0, by + 68.0], COL_CYAN, true);
-        batch.text("Revisa la pestaña RECETAS para ver", [rx + 12.0, by + 84.0], COL_MUTED, false);
-        batch.text("cómo fabricar Esferas, Armas y Máquinas.", [rx + 12.0, by + 96.0], COL_MUTED, false);
+        batch.text("¡Lanza una Esfera a un animal o monstruo!", [rx + 14.0, by + 66.0], COL_CYAN, true);
+        batch.text("Mira la pestaña RECETAS: las Esferas y la", [rx + 14.0, by + 82.0], COL_MUTED, false);
+        batch.text("Ropa de Entrenador ahora son muy fáciles.", [rx + 14.0, by + 94.0], COL_MUTED, false);
     }
 }
 
@@ -1742,22 +1678,22 @@ fn render_tab_pc(
     let per_page = 12usize;
     let start = cs.pc_page * per_page;
     batch.text(
-        &format!("CAJA PC · Pág {}/3 · Capturas >6 llegan aquí (clic para mover al Equipo)", cs.pc_page + 1),
-        [l.px + 10.0, by + 3.0],
+        &format!("CAJA PC · Pág {}/3 · Capturas >6 llegan aquí (clic para pasar al Equipo)", cs.pc_page + 1),
+        [l.px + 12.0, by + 3.0],
         COL_CYAN,
         true,
     );
 
-    let cw = (l.pw - 32.0) / 4.0;
+    let cw = (l.pw - 36.0) / 4.0;
     let ch = ((bh - 40.0) / 3.0).floor().max(48.0);
     for i in 0..per_page {
         let col = (i % 4) as f32;
         let row = (i / 4) as f32;
-        let r = [l.px + 10.0 + col * (cw + 4.0), by + 16.0 + row * (ch + 4.0), cw, ch];
+        let r = [l.px + 12.0 + col * (cw + 4.0), by + 16.0 + row * (ch + 4.0), cw, ch];
         let idx = start + i;
         if let Some(b) = cs.pc.get(idx) {
             let ac = if b.shiny { COL_GOLD } else { b.element().color() };
-            draw_smash_card(batch, r, in_rect(mouse, r), false, ac);
+            draw_round_card(batch, r, in_rect(mouse, r), false, ac);
             let sp_sc = find_species(&b.kind).map_or(15.0, |s| s.gui_scale) * (ch / 128.0);
             let _ = batch.entity(
                 &make_gui_entity(&b.kind, &b.variant),
@@ -1769,20 +1705,20 @@ fn render_tab_pc(
                 ),
             );
             batch.text(trunc(&b.name, 8), [r[0] + 36.0, r[1] + 6.0], if b.shiny { COL_GOLD } else { COL_TEXT }, true);
-            batch.text(&format!("Nv.{}", b.level), [r[0] + 36.0, r[1] + 18.0], COL_CYAN, false);
-            batch.text(&format!("HP {:.0}", b.hp), [r[0] + 36.0, r[1] + 29.0], COL_MUTED, false);
+            batch.text(&format!("Nv.{}", b.level), [r[0] + 36.0, r[1] + 17.0], COL_CYAN, false);
+            batch.text(&format!("HP {:.0}/{:.0}", b.hp, b.max_hp), [r[0] + 36.0, r[1] + 28.0], COL_MUTED, false);
             batch.text("→ Equipo", [r[0] + 36.0, r[1] + ch - 12.0], COL_EMERALD, true);
         } else {
-            draw_smash_card(batch, r, false, false, 0x442D_4066);
+            draw_round_card(batch, r, false, false, 0x442D_4066);
             batch.text("Vacío", [r[0] + (cw - 24.0) * 0.5, r[1] + ch * 0.42], 0xFF33_4155, false);
         }
     }
 
     let py = by + bh - 18.0;
-    let prev_r = [l.px + 10.0, py, 78.0, 16.0];
-    let next_r = [l.px + l.pw - 88.0, py, 78.0, 16.0];
-    draw_smash_btn(batch, prev_r, "◀ Ant", COL_CYAN, in_rect(mouse, prev_r), cs.pc_page > 0);
-    draw_smash_btn(batch, next_r, "Sig ▶", COL_CYAN, in_rect(mouse, next_r), cs.pc_page < 2);
+    let prev_r = [l.px + 12.0, py, 78.0, 16.5];
+    let next_r = [l.px + l.pw - 90.0, py, 78.0, 16.5];
+    draw_round_btn(batch, prev_r, "◀ Ant", COL_CYAN, in_rect(mouse, prev_r), cs.pc_page > 0);
+    draw_round_btn(batch, next_r, "Sig ▶", COL_CYAN, in_rect(mouse, next_r), cs.pc_page < 2);
 }
 
 fn render_tab_bestiary(
@@ -1806,21 +1742,21 @@ fn render_tab_bestiary(
             page + 1,
             total_pages
         ),
-        [l.px + 10.0, by + 3.0],
+        [l.px + 12.0, by + 3.0],
         COL_GOLD,
         true,
     );
 
-    let cw = (l.pw - 32.0) / 4.0;
+    let cw = (l.pw - 36.0) / 4.0;
     let ch = ((bh - 40.0) / 3.0).floor().max(48.0);
     for i in 0..per_page {
         let Some(sp) = SPECIES.get(start + i) else { break };
         let col = (i % 4) as f32;
         let row = (i / 4) as f32;
-        let r = [l.px + 10.0 + col * (cw + 4.0), by + 16.0 + row * (ch + 4.0), cw, ch];
+        let r = [l.px + 12.0 + col * (cw + 4.0), by + 16.0 + row * (ch + 4.0), cw, ch];
         let caught = cs.caught.contains(sp.id);
         let ac = if caught { sp.element.color() } else { 0x6647_5569 };
-        draw_smash_card(batch, r, caught, in_rect(mouse, r), ac);
+        draw_round_card(batch, r, caught, in_rect(mouse, r), ac);
 
         let _ = batch.entity(
             &GuiEntity::kind(sp.id),
@@ -1847,13 +1783,13 @@ fn render_tab_bestiary(
     }
 
     let py = by + bh - 18.0;
-    let prev_r = [l.px + 10.0, py, 78.0, 16.0];
-    let next_r = [l.px + l.pw - 88.0, py, 78.0, 16.0];
-    draw_smash_btn(batch, prev_r, "◀ Ant", COL_GOLD, in_rect(mouse, prev_r), page > 0);
-    draw_smash_btn(batch, next_r, "Sig ▶", COL_GOLD, in_rect(mouse, next_r), page + 1 < total_pages);
+    let prev_r = [l.px + 12.0, py, 78.0, 16.5];
+    let next_r = [l.px + l.pw - 90.0, py, 78.0, 16.5];
+    draw_round_btn(batch, prev_r, "◀ Ant", COL_GOLD, in_rect(mouse, prev_r), page > 0);
+    draw_round_btn(batch, next_r, "Sig ▶", COL_GOLD, in_rect(mouse, next_r), page + 1 < total_pages);
 }
 
-// === Tab 4: Visual 3x3 Recipe Book (ALL 20 PokeBeasts Recipes with REAL 3D Item Icons!) ===
+// === Tab 4: Visual 3x3 Recipe Book (ALL 20 SIMPLIFIED Recipes with REAL 3D Item Icons!) ===
 struct RecipeSpec {
     title: &'static str,
     count: u8,
@@ -1864,41 +1800,44 @@ struct RecipeSpec {
     result_code: char,
 }
 
+// Grid item codes:
+// I=iron, G=gold, D=diamond, R=red_dye, A=redstone, L=lapis, S=string, U=leather,
+// Z=sugar, C=glass, W=red_wool, Q=blue_wool, Y=white_wool, V=cobblestone, X=coal, T=stick, H=wheat, P=paper, K=book
 const RECIPES: &[RecipeSpec] = &[
     RecipeSpec {
         title: "Esfera de Captura",
         count: 4,
-        desc1: "Captura animales y monstruos debilitados.",
-        desc2: "Lánzala con clic derecho.",
-        ingredients: "Tinte Rojo + Hierro + Redstone",
-        grid: [' ', 'R', ' ', 'I', 'A', 'I', ' ', 'I', ' '],
+        desc1: "¡Súper fácil! Captura animales y monstruos.",
+        desc2: "Debilítalos primero y lanza con clic der.",
+        ingredients: "1 Tinte Rojo + 1 Hierro + 3 Adoquín",
+        grid: [' ', 'R', ' ', 'V', 'I', 'V', ' ', 'V', ' '],
         result_code: '0',
     },
     RecipeSpec {
         title: "Super Esfera",
-        count: 2,
-        desc1: "x1.65 probabilidad de captura.",
+        count: 4,
+        desc1: "x1.65 probabilidad de captura (rinde x4).",
         desc2: "Ideal para animales grandes y monstruos.",
-        ingredients: "Lapislázuli + Oro + Esfera Captura",
-        grid: [' ', 'L', ' ', 'G', '0', 'G', ' ', 'G', ' '],
+        ingredients: "1 Carbón + 3 Hierro + 1 Esfera Captura",
+        grid: [' ', 'X', ' ', 'I', '0', 'I', ' ', 'I', ' '],
         result_code: '1',
     },
     RecipeSpec {
         title: "Esfera Oscura",
-        count: 2,
+        count: 4,
         desc1: "x2.2 probabilidad a monstruos y de noche.",
-        desc2: "Esencial para Jefes Alfa y criaturas nocturnas.",
-        ingredients: "Obsidiana + Perla Ender + Super Esfera",
-        grid: [' ', 'O', ' ', 'E', '1', 'E', ' ', 'O', ' '],
+        desc2: "Súper económica para Jefes Alfa nocturnos.",
+        ingredients: "4 Carbón + 1 Esfera de Captura",
+        grid: [' ', 'X', ' ', 'X', '0', 'X', ' ', 'X', ' '],
         result_code: '2',
     },
     RecipeSpec {
         title: "Master Esfera",
         count: 2,
         desc1: "100% captura garantizada siempre.",
-        desc2: "Úsala en Fénix, Dragón Cristal o Shinies.",
-        ingredients: "Diamante + Amatista + Super Esfera",
-        grid: [' ', 'D', ' ', 'M', '1', 'M', ' ', 'D', ' '],
+        desc2: "Sin amatista: solo Diamante + Oro + Super.",
+        ingredients: "1 Diamante + 3 Oro + 1 Super Esfera",
+        grid: [' ', 'D', ' ', 'G', '1', 'G', ' ', 'G', ' '],
         result_code: '3',
     },
     RecipeSpec {
@@ -1906,16 +1845,16 @@ const RECIPES: &[RecipeSpec] = &[
         count: 1,
         desc1: "ÚNICO modo de curar al equipo (1-6).",
         desc2: "Colócala y clic derecho (PC no se cura).",
-        ingredients: "Hierro + Cristal + Bloque Redstone + Diamante",
-        grid: ['I', 'C', 'I', 'B', 'D', 'B', 'I', 'I', 'I'],
+        ingredients: "6 Hierro + 1 Cristal + 1 Redstone",
+        grid: ['I', 'C', 'I', 'I', 'A', 'I', 'I', 'I', 'I'],
         result_code: '4',
     },
     RecipeSpec {
         title: "Libro de Recetas",
         count: 1,
         desc1: "Abre esta guía visual con clic derecho.",
-        desc2: "Todas las recetas también están en tu Mesa.",
-        ingredients: "Redstone + Papel + Libro",
+        desc2: "Todas las recetas están en tu Mesa verde.",
+        ingredients: "1 Redstone + 3 Papel + 1 Libro",
         grid: [' ', 'A', ' ', 'P', 'K', 'P', ' ', 'P', ' '],
         result_code: '5',
     },
@@ -1923,18 +1862,18 @@ const RECIPES: &[RecipeSpec] = &[
         title: "Silbato de Bestias",
         count: 1,
         desc1: "Abre el menú PokeBeasts sin usar teclado.",
-        desc2: "También puedes pulsar [R] en cualquier lugar.",
-        ingredients: "Oro + Amatista + Hilo",
-        grid: [' ', 'G', ' ', 'G', 'M', 'G', ' ', 'S', ' '],
+        desc2: "También puedes pulsar [R] cuando quieras.",
+        ingredients: "3 Hierro + 2 Hilo",
+        grid: [' ', 'I', ' ', 'I', 'S', 'I', ' ', 'S', ' '],
         result_code: '6',
     },
     RecipeSpec {
         title: "Montura de Bestias",
         count: 1,
         desc1: "Clic derecho a tu compañero para montarlo.",
-        desc2: "Control total 100% manual (o tecla [M]).",
-        ingredients: "Cuero + Oro + Amatista + Hierro",
-        grid: ['U', 'U', 'U', 'G', 'M', 'G', 'I', ' ', 'I'],
+        desc2: "Control 100% manual (o tecla [M]).",
+        ingredients: "3 Cuero + 2 Hilo + 1 Hierro",
+        grid: ['U', 'U', 'U', 'S', 'I', 'S', ' ', ' ', ' '],
         result_code: '7',
     },
     RecipeSpec {
@@ -1942,26 +1881,26 @@ const RECIPES: &[RecipeSpec] = &[
         count: 4,
         desc1: "Da +180 XP al instante a tu compañero.",
         desc2: "Sube a Nv.20 (Alfa) y Nv.40 (Legendario).",
-        ingredients: "Azúcar + Lapislázuli",
-        grid: [' ', 'Z', ' ', 'Z', 'L', 'Z', ' ', 'Z', ' '],
+        ingredients: "4 Azúcar + 1 Trigo",
+        grid: [' ', 'Z', ' ', 'Z', 'H', 'Z', ' ', 'Z', ' '],
         result_code: '8',
     },
     RecipeSpec {
         title: "Látigo de Domador",
         count: 1,
-        desc1: "Debilita enemigos dejándolos en 1 HP.",
+        desc1: "¡Crafteo Día 1! Deja enemigos en 1 HP.",
         desc2: "Nunca mata: captura fácil sin accidentes.",
-        ingredients: "Hilo + Cuero",
-        grid: [' ', ' ', 'S', ' ', 'U', 'S', 'U', ' ', ' '],
+        ingredients: "2 Palos + 2 Hilo",
+        grid: [' ', ' ', 'S', ' ', 'T', 'S', 'T', ' ', ' '],
         result_code: '9',
     },
     RecipeSpec {
         title: "Espada Alfa",
         count: 1,
         desc1: "Marca objetivos: tus bestias hacen +25% daño.",
-        desc2: "Arma cuerpo a cuerpo de alto daño.",
-        ingredients: "Amatista + Diamante + Oro",
-        grid: [' ', 'M', ' ', ' ', 'D', ' ', ' ', 'G', ' '],
+        desc2: "Arma cuerpo a cuerpo potente y fácil.",
+        ingredients: "1 Hierro + 1 Diamante + 1 Palo",
+        grid: [' ', 'I', ' ', ' ', 'D', ' ', ' ', 'T', ' '],
         result_code: 'a',
     },
     RecipeSpec {
@@ -1969,80 +1908,80 @@ const RECIPES: &[RecipeSpec] = &[
         count: 1,
         desc1: "Dispara rayo arcano con clic derecho.",
         desc2: "Reduce 35% el cooldown de habilidades [B].",
-        ingredients: "Amatista + Vara de Blaze",
-        grid: [' ', 'M', 'M', ' ', 'F', 'M', 'F', ' ', ' '],
+        ingredients: "1 Oro + 1 Lapislázuli + 1 Palo",
+        grid: [' ', 'G', ' ', ' ', 'L', ' ', ' ', 'T', ' '],
         result_code: 'b',
     },
     RecipeSpec {
         title: "Gorra Entrenador",
         count: 1,
         desc1: "+15% Captura y muestra % en barras.",
-        desc2: "Parte del Set Entrenador Élite.",
-        ingredients: "Lana Roja + Cuero",
-        grid: ['W', 'W', 'W', 'U', ' ', 'U', ' ', ' ', ' '],
+        desc2: "¡Solo Lana Roja! Crafteable al inicio.",
+        ingredients: "5 Lana Roja",
+        grid: ['W', 'W', 'W', 'W', ' ', 'W', ' ', ' ', ' '],
         result_code: 'c',
     },
     RecipeSpec {
         title: "Chaqueta Entrenador",
         count: 1,
         desc1: "+20% Vida Máxima a tus compañeros.",
-        desc2: "Parte del Set Entrenador Élite.",
-        ingredients: "Lana Azul + Cuero + Oro",
-        grid: ['Q', ' ', 'Q', 'U', 'U', 'U', 'U', 'G', 'U'],
+        desc2: "¡Pura Lana! Estilo entrenador Pokémon.",
+        ingredients: "7 Lana Azul + 1 Lana Blanca",
+        grid: ['Q', ' ', 'Q', 'Q', 'Q', 'Q', 'Q', 'Y', 'Q'],
         result_code: 'd',
     },
     RecipeSpec {
         title: "Pantalón Entrenador",
         count: 1,
         desc1: "+20% Velocidad de compañeros y monturas.",
-        desc2: "Parte del Set Entrenador Élite.",
-        ingredients: "Cuero + Hierro",
-        grid: ['U', 'U', 'U', 'U', ' ', 'U', 'I', ' ', 'I'],
+        desc2: "¡Pura Lana! Sin hierro ni cuero.",
+        ingredients: "5 Lana Azul + 2 Lana Blanca",
+        grid: ['Q', 'Q', 'Q', 'Q', ' ', 'Q', 'Y', ' ', 'Y'],
         result_code: 'e',
     },
     RecipeSpec {
         title: "Botas Entrenador",
         count: 1,
         desc1: "+20% Experiencia ganada en combate.",
-        desc2: "Parte del Set Entrenador Élite.",
-        ingredients: "Lana Roja + Cuero",
-        grid: ['W', ' ', 'W', 'U', ' ', 'U', ' ', ' ', ' '],
+        desc2: "¡Pura Lana! Completa tu set fácilmente.",
+        ingredients: "2 Lana Roja + 2 Lana Blanca",
+        grid: ['W', ' ', 'W', 'Y', ' ', 'Y', ' ', ' ', ' '],
         result_code: 'f',
     },
     RecipeSpec {
         title: "Corona Alfa",
         count: 1,
         desc1: "+35% ATQ Bestias, +20% Cap, +25% Hab.",
-        desc2: "Pieza endgame del Set Campeón Alfa.",
-        ingredients: "Oro + Amatista + Diamante",
-        grid: ['G', 'M', 'G', 'D', 'D', 'D', ' ', ' ', ' '],
+        desc2: "Set Campeón Alfa sin amatista.",
+        ingredients: "2 Oro + 1 Diamante + 2 Hierro",
+        grid: ['G', 'D', 'G', 'I', ' ', 'I', ' ', ' ', ' '],
         result_code: 'g',
     },
     RecipeSpec {
         title: "Peto Campeón Alfa",
         count: 1,
         desc1: "+35% HP Bestias y Aura de Resistencia.",
-        desc2: "Pieza endgame del Set Campeón Alfa.",
-        ingredients: "Diamante + Amatista + Oro",
-        grid: ['D', ' ', 'D', 'D', 'M', 'D', 'G', 'D', 'G'],
+        desc2: "Set Campeón Alfa resistente y accesible.",
+        ingredients: "5 Hierro + 2 Oro + 1 Diamante",
+        grid: ['I', ' ', 'I', 'G', 'D', 'G', 'I', 'I', 'I'],
         result_code: 'h',
     },
     RecipeSpec {
         title: "Grebas Campeón Alfa",
         count: 1,
         desc1: "+35% Velocidad y -20% Cooldown [B].",
-        desc2: "Pieza endgame del Set Campeón Alfa.",
-        ingredients: "Diamante + Oro",
-        grid: ['D', 'D', 'D', 'G', ' ', 'G', 'D', ' ', 'D'],
+        desc2: "Set Campeón Alfa (solo Oro + Hierro).",
+        ingredients: "3 Oro + 4 Hierro",
+        grid: ['G', 'G', 'G', 'I', ' ', 'I', 'I', ' ', 'I'],
         result_code: 'i',
     },
     RecipeSpec {
         title: "Botas Campeón Alfa",
         count: 1,
         desc1: "+35% Experiencia para subir rápido a Nv.50.",
-        desc2: "Pieza endgame del Set Campeón Alfa.",
-        ingredients: "Oro + Diamante",
-        grid: ['G', ' ', 'G', 'D', ' ', 'D', ' ', ' ', ' '],
+        desc2: "Set Campeón Alfa (solo Oro + Hierro).",
+        ingredients: "2 Oro + 2 Hierro",
+        grid: ['G', ' ', 'G', 'I', ' ', 'I', ' ', ' ', ' '],
         result_code: 'j',
     },
 ];
@@ -2052,20 +1991,20 @@ fn item_for_code(k: &ModKeys, code: char) -> Option<ItemKey> {
         'I' => Some(k.v_iron),
         'G' => Some(k.v_gold),
         'D' => Some(k.v_diamond),
-        'M' => Some(k.v_amethyst),
         'R' => Some(k.v_red_dye),
         'A' => Some(k.v_redstone),
-        'B' => Some(k.v_redstone_block),
         'L' => Some(k.v_lapis),
-        'O' => Some(k.v_obsidian),
-        'E' => Some(k.v_ender_pearl),
         'S' => Some(k.v_string),
         'U' => Some(k.v_leather),
         'Z' => Some(k.v_sugar),
         'C' => Some(k.v_glass),
-        'F' => Some(k.v_blaze_rod),
         'W' => Some(k.v_red_wool),
         'Q' => Some(k.v_blue_wool),
+        'Y' => Some(k.v_white_wool),
+        'V' => Some(k.v_cobblestone),
+        'X' => Some(k.v_coal),
+        'T' => Some(k.v_stick),
+        'H' => Some(k.v_wheat),
         'P' => Some(k.v_paper),
         'K' => Some(k.v_book),
         '0' => Some(k.capture_ball),
@@ -2111,9 +2050,9 @@ fn render_tab_recipes(
     for i in 0..per_page {
         let idx = start + i;
         let Some(rec) = RECIPES.get(idx) else { break };
-        let r = [l.px + 8.0, by + 2.0 + (i as f32) * (row_h + 1.0), left_w, row_h];
+        let r = [l.px + 10.0, by + 2.0 + (i as f32) * (row_h + 1.0), left_w, row_h];
         let sel = idx == cs.recipe_idx;
-        draw_smash_btn(batch, r, "", COL_ORANGE, sel || in_rect(mouse, r), true);
+        draw_round_btn(batch, r, "", COL_ORANGE, sel || in_rect(mouse, r), true);
         if let Some(k) = keys
             && let Some(ik) = item_for_code(k, rec.result_code)
         {
@@ -2128,29 +2067,25 @@ fn render_tab_recipes(
         );
     }
 
-    // Recipe page buttons (Page 1/2: Items & Weapons, Page 2/2: Armor Sets)
-    let py = by + bh - 17.0;
-    let p1 = [l.px + 8.0, py, (left_w - 4.0) * 0.5, 15.0];
-    let p2 = [l.px + 12.0 + (left_w - 4.0) * 0.5, py, (left_w - 4.0) * 0.5, 15.0];
-    draw_smash_btn(batch, p1, "1/2 Objetos", COL_ORANGE, page == 0 || in_rect(mouse, p1), true);
-    draw_smash_btn(batch, p2, "2/2 Armaduras", COL_GOLD, page == 1 || in_rect(mouse, p2), true);
+    let py = by + bh - 17.5;
+    let p1 = [l.px + 10.0, py, (left_w - 4.0) * 0.5, 16.0];
+    let p2 = [l.px + 14.0 + (left_w - 4.0) * 0.5, py, (left_w - 4.0) * 0.5, 16.0];
+    draw_round_btn(batch, p1, "1/2 Objetos", COL_ORANGE, page == 0 || in_rect(mouse, p1), true);
+    draw_round_btn(batch, p2, "2/2 Ropa/Arm.", COL_GOLD, page == 1 || in_rect(mouse, p2), true);
 
-    // Right: Visual 3x3 Crafting Workbench!
-    let rx = l.px + left_w + 14.0;
-    let rw = l.pw - left_w - 22.0;
-    draw_smash_panel(batch, [rx, by + 2.0, rw, bh - 4.0], None, COL_ORANGE, Some(COL_GOLD));
+    let rx = l.px + left_w + 18.0;
+    let rw = l.pw - left_w - 28.0;
+    draw_round_box(batch, [rx, by + 2.0, rw, bh - 4.0], 8.0, COL_SURFACE, Some(COL_ORANGE));
 
     let rec = &RECIPES[cs.recipe_idx.min(RECIPES.len() - 1)];
     batch.text(rec.title, [rx + 10.0, by + 10.0], COL_GOLD, true);
     batch.text(&format!("MESA DE CRAFTEO 3×3 (x{})", rec.count), [rx + 10.0, by + 22.0], COL_CYAN, false);
 
-    // 3x3 Grid with custom recessed metallic texture + real 3D Minecraft item icons!
-    let grid_sz = (bh * 0.46).clamp(78.0, 96.0);
+    let grid_sz = (bh * 0.46).clamp(76.0, 96.0);
     let gx = rx + 12.0;
-    let gy = by + 36.0;
+    let gy = by + 35.0;
     if !batch.sprite("poke_beasts:gui/craft_grid", [0.0, 0.0, 96.0, 96.0], [gx, gy, grid_sz, grid_sz], None) {
-        batch.fill([gx, gy, grid_sz, grid_sz], 0xEE10_1624);
-        draw_border(batch, [gx, gy, grid_sz, grid_sz], COL_GOLD);
+        draw_round_box(batch, [gx, gy, grid_sz, grid_sz], 7.0, 0xEE10_1624, Some(COL_GOLD));
     }
     let cell = grid_sz / 3.0;
     let icon_sz = (cell - 8.0).clamp(14.0, 22.0);
@@ -2164,15 +2099,14 @@ fn render_tab_recipes(
         }
     }
 
-    // Golden Arrow + Output Slot
-    let ax = gx + grid_sz + 10.0;
+    let ax = gx + grid_sz + 9.0;
     let ay = gy + grid_sz * 0.5 - 4.0;
     batch.text("➜", [ax, ay], COL_GOLD, true);
 
     let out_sz = 38.0;
-    let ox = ax + 18.0;
+    let ox = ax + 16.0;
     let oy = gy + (grid_sz - out_sz) * 0.5;
-    draw_smash_card(batch, [ox, oy, out_sz, out_sz], true, false, COL_GOLD);
+    draw_round_card(batch, [ox, oy, out_sz, out_sz], true, false, COL_GOLD);
     if let Some(k) = keys
         && let Some(ok) = item_for_code(k, rec.result_code)
     {
@@ -2182,16 +2116,15 @@ fn render_tab_recipes(
         batch.text(&format!("x{}", rec.count), [ox + out_sz - 14.0, oy + out_sz - 10.0], COL_GOLD, true);
     }
 
-    // Ingredient & Effect Notes
-    let ty = gy + grid_sz + 10.0;
-    batch.text("Ingredientes:", [rx + 10.0, ty], COL_ORANGE, true);
-    batch.text(rec.ingredients, [rx + 10.0, ty + 12.0], COL_TEXT, false);
-    batch.text(rec.desc1, [rx + 10.0, ty + 26.0], COL_EMERALD, true);
-    batch.text(rec.desc2, [rx + 10.0, ty + 38.0], COL_MUTED, false);
+    let ty = gy + grid_sz + 8.0;
+    batch.text("Materiales:", [rx + 10.0, ty], COL_ORANGE, true);
+    batch.text(rec.ingredients, [rx + 10.0, ty + 11.0], COL_TEXT, false);
+    batch.text(rec.desc1, [rx + 10.0, ty + 24.0], COL_EMERALD, true);
+    batch.text(rec.desc2, [rx + 10.0, ty + 35.0], COL_MUTED, false);
 }
 
 fn render_tab_guide(batch: &mut dyn DrawContext, l: &Layout, by: f32, bh: f32) {
-    let cw = (l.pw - 28.0) / 3.0;
+    let cw = (l.pw - 32.0) / 3.0;
     let ch = bh - 6.0;
     let step_y = ((ch - 26.0) / 9.5).clamp(13.0, 18.0);
     let cols = [
@@ -2199,15 +2132,15 @@ fn render_tab_guide(batch: &mut dyn DrawContext, l: &Layout, by: f32, bh: f32) {
             "CONTROLES Y MONTURAS",
             COL_CYAN,
             &[
-                "[R] Menú Smash PokeBeasts",
+                "[R] Menú PokeBeasts",
                 "[G] Sacar / Guardar bestia",
                 "[V] Atacar al objetivo",
                 "[B] Habilidad Especial",
-                "[M] Montar / Volar (100% tuyo)",
+                "[M] Montar / Bajar",
                 "[X] Cambio rápido Tag-Swap",
-                "Voladoras: ESP↑ SHIFT↓",
-                "CTRL = Turbo en toda montura",
-                "Premios: carne/pescado/bayas",
+                "Volar/Nadar: WASD + mira",
+                "arriba/abajo · [ESP] subir!",
+                "[CTRL] Turbo · [SHIFT] bajar",
             ][..],
         ),
         (
@@ -2215,12 +2148,12 @@ fn render_tab_guide(batch: &mut dyn DrawContext, l: &Layout, by: f32, bh: f32) {
             COL_EMERALD,
             &[
                 "Debilita con Látigo (1 HP)",
-                "Lanza Esfera: cinemática 3D!",
+                "Esfera: solo Adoquín+Hierro!",
                 ">6 capturados → Caja PC auto",
                 "CURACIÓN ÚNICA: Máquina de",
                 "Curación (equipo 1-6, no PC)",
                 "Jefes Alfa (aura morada): x1.5",
-                "Radar arriba-derecha = Raros",
+                "Radar arriba-der = Raros",
                 "Noche: cinemática en grupo;",
                 "sin bestia → espada o puños!",
             ][..],
@@ -2229,30 +2162,30 @@ fn render_tab_guide(batch: &mut dyn DrawContext, l: &Layout, by: f32, bh: f32) {
             "82 ESPECIES Y EQUIPO",
             COL_GOLD,
             &[
-                "20 animales/monstruos 3D:",
+                "20 criaturas 3D mejoradas:",
                 "Jirafa, León, Tigre, Oso,",
                 "Tiburón, Orca, Gorila, Rino,",
                 "Fénix, Zorro Ártico, Dragón...",
                 "Sonidos únicos en cada uno!",
                 "Efectividad: x1.5 / x0.75",
-                "Espada Alfa: +25% daño aliado",
-                "Set Élite / Set Campeón Alfa",
+                "Ropa Entrenador: ¡solo Lana!",
+                "Set Campeón Alfa: Hierro+Oro",
                 "Ver RECETAS para craftearlos",
             ][..],
         ),
     ];
 
     for (i, (title, ac, lines)) in cols.iter().enumerate() {
-        let rx = l.px + 8.0 + (i as f32) * (cw + 6.0);
-        draw_smash_panel(batch, [rx, by + 3.0, cw, ch], None, *ac, Some(*ac));
-        batch.text(title, [rx + 6.0, by + 10.0], *ac, true);
+        let rx = l.px + 10.0 + (i as f32) * (cw + 6.0);
+        draw_round_box(batch, [rx, by + 3.0, cw, ch], 8.0, COL_SURFACE, Some(*ac));
+        batch.text(title, [rx + 8.0, by + 10.0], *ac, true);
         for (li, line) in lines.iter().enumerate() {
-            batch.text(line, [rx + 6.0, by + 24.0 + (li as f32) * step_y], COL_TEXT, false);
+            batch.text(line, [rx + 8.0, by + 24.0 + (li as f32) * step_y], COL_TEXT, false);
         }
     }
 }
 
-// === Dedicated Pokémon-Style Healing Machine 3D Screen ===
+// === Dedicated Rounded PokéCenter Healing Machine 3D Screen ===
 fn render_heal_machine_screen(
     batch: &mut dyn DrawContext,
     sw: f32,
@@ -2261,8 +2194,8 @@ fn render_heal_machine_screen(
     cs: &ClientStateRender,
 ) {
     batch.fill_gradient([0.0, 0.0, sw, sh], 0xC403_0812, 0xDC07_1222);
-    let pw = (sw - 22.0).clamp(360.0, 444.0);
-    let ph = (sh - 18.0).clamp(198.0, 250.0);
+    let pw = (sw - 24.0).clamp(364.0, 448.0);
+    let ph = (sh - 20.0).clamp(200.0, 254.0);
     let px = (sw - pw) * 0.5;
     let py = (sh - ph) * 0.5;
 
@@ -2274,27 +2207,22 @@ fn render_heal_machine_screen(
     } else {
         COL_CYAN
     };
-    draw_smash_panel(
-        batch,
-        [px, py, pw, ph],
-        Some(("poke_beasts:gui/heal_bg", [0.0, 0.0, 256.0, 144.0])),
-        accent,
-        Some(COL_CRIMSON),
-    );
+    if !batch.sprite("poke_beasts:gui/heal_bg", [0.0, 0.0, 256.0, 144.0], [px, py, pw, ph], None) {
+        draw_round_box(batch, [px, py, pw, ph], 10.0, COL_SURFACE, Some(accent));
+    }
 
-    batch.text("✚  MÁQUINA DE CURACIÓN POKÉCENTER", [px + 12.0, py + 8.0], COL_CRIMSON, true);
-    batch.text("Solo equipo principal (1-6) · Caja PC no incluida", [px + 12.0, py + 19.0], COL_MUTED, false);
+    batch.text("✚  MÁQUINA DE CURACIÓN POKÉCENTER", [px + 14.0, py + 9.0], COL_EMERALD, true);
+    batch.text("Solo equipo principal (1-6) · Caja PC no incluida", [px + 14.0, py + 20.0], COL_MUTED, false);
 
-    let close_r = [px + pw - 24.0, py + 5.0, 18.0, 16.0];
-    draw_smash_btn(batch, close_r, "×", COL_CRIMSON, in_rect(mouse, close_r), true);
+    let close_r = [px + pw - 26.0, py + 7.0, 18.0, 17.0];
+    draw_round_btn(batch, close_r, "×", COL_CRIMSON, in_rect(mouse, close_r), true);
 
-    // 6 Glowing 3D Capsules (3x2 responsive grid)
-    let cw = (pw - 36.0) / 3.0;
-    let ch = ((ph - 74.0) / 2.0).floor().max(56.0);
+    let cw = (pw - 40.0) / 3.0;
+    let ch = ((ph - 78.0) / 2.0).floor().max(56.0);
     for slot in 0..MAX_PARTY {
         let col = (slot % 3) as f32;
         let row = (slot / 3) as f32;
-        let r = [px + 10.0 + col * (cw + 8.0), py + 32.0 + row * (ch + 6.0), cw, ch];
+        let r = [px + 12.0 + col * (cw + 8.0), py + 34.0 + row * (ch + 6.0), cw, ch];
         if let Some(b) = cs.party.get(slot) {
             let pod_col = if cs.heal_progress >= 100 {
                 COL_EMERALD
@@ -2305,12 +2233,12 @@ fn render_heal_machine_screen(
             } else {
                 COL_CYAN
             };
-            draw_smash_card(batch, r, healing || cs.heal_progress >= 100, false, pod_col);
+            draw_round_card(batch, r, healing || cs.heal_progress >= 100, false, pod_col);
             let sp_sc = find_species(&b.kind).map_or(17.0, |s| s.gui_scale) * (ch / 128.0);
             let _ = batch.entity(
                 &make_gui_entity(&b.kind, &b.variant),
                 GuiEntityView::new(
-                    [r[0] + 4.0, r[1] + 4.0, r[0] + 40.0, r[1] + ch - 12.0],
+                    [r[0] + 4.0, r[1] + 4.0, r[0] + 40.0, r[1] + ch - 13.0],
                     sp_sc,
                     0.08,
                     GuiEntityLook::Turned {
@@ -2320,12 +2248,12 @@ fn render_heal_machine_screen(
                 ),
             );
             batch.text(trunc(&b.name, 9), [r[0] + 42.0, r[1] + 7.0], COL_TEXT, true);
-            batch.text(&format!("Nv.{}", b.level), [r[0] + 42.0, r[1] + 18.0], COL_CYAN, false);
+            batch.text(&format!("Nv.{} · {:.0}/{:.0}", b.level, b.hp, b.max_hp), [r[0] + 42.0, r[1] + 18.0], COL_CYAN, false);
 
             let base_r = (b.hp / b.max_hp.max(1.0)).clamp(0.0, 1.0);
             let prog = f32::from(cs.heal_progress) / 100.0;
             let shown_r = base_r + (1.0 - base_r) * prog;
-            draw_bar(batch, [r[0] + 6.0, r[1] + ch - 11.0, r[2] - 12.0, 6.0], shown_r, COL_EMERALD, 0xFF15_803D);
+            draw_round_bar(batch, [r[0] + 7.0, r[1] + ch - 11.0, r[2] - 14.0, 6.0], shown_r, COL_EMERALD);
             batch.text(
                 if cs.heal_progress >= 100 {
                     "✓ 100%"
@@ -2341,25 +2269,26 @@ fn render_heal_machine_screen(
                 true,
             );
         } else {
-            draw_smash_card(batch, r, false, false, 0x442D_4066);
-            batch.text("Cápsula vacía", [r[0] + (cw - 56.0) * 0.5, r[1] + ch * 0.42], 0xFF33_4155, false);
+            draw_round_card(batch, r, false, false, 0x442D_4066);
+            let etw = batch.text_width("Cápsula vacía");
+            batch.text("Cápsula vacía", [r[0] + (cw - etw) * 0.5, r[1] + ch * 0.42], 0xFF3A_4B64, false);
         }
     }
 
-    let by = py + ph - 28.0;
+    let by = py + ph - 30.0;
     if healing {
-        draw_bar(batch, [px + 12.0, by, pw - 24.0, 19.0], f32::from(cs.heal_progress) / 100.0, COL_GOLD, COL_EMERALD);
+        draw_round_bar(batch, [px + 14.0, by, pw - 28.0, 20.0], f32::from(cs.heal_progress) / 100.0, COL_EMERALD);
         let msg = format!("✚ CURANDO EQUIPO PRINCIPAL... {}%", cs.heal_progress);
         let tw = batch.text_width(&msg);
-        batch.text(&msg, [px + (pw - tw) * 0.5, by + 5.5], 0xFFFF_FFFF, true);
+        batch.text(&msg, [px + (pw - tw) * 0.5, by + 6.0], 0xFFFF_FFFF, true);
     } else {
-        let start_r = [px + 60.0, by, pw - 120.0, 20.0];
+        let start_r = [px + 60.0, by, pw - 120.0, 21.0];
         let lbl = if cs.heal_progress >= 100 {
             "✓ ¡EQUIPO CURADO AL 100%!"
         } else {
             "▶ INICIAR CURACIÓN DEL EQUIPO"
         };
-        draw_smash_btn(
+        draw_round_btn(
             batch,
             start_r,
             lbl,
@@ -2372,20 +2301,20 @@ fn render_heal_machine_screen(
 
 fn compute_hover_id(mode: ScreenMode, sw: f32, sh: f32, mouse: [f32; 2], cs: &ClientStateRender) -> u32 {
     if mode == ScreenMode::HealingMachine {
-        let pw = (sw - 22.0).clamp(360.0, 444.0);
-        let ph = (sh - 18.0).clamp(198.0, 250.0);
+        let pw = (sw - 24.0).clamp(364.0, 448.0);
+        let ph = (sh - 20.0).clamp(200.0, 254.0);
         let px = (sw - pw) * 0.5;
         let py = (sh - ph) * 0.5;
-        if in_rect(mouse, [px + pw - 24.0, py + 5.0, 18.0, 16.0]) {
+        if in_rect(mouse, [px + pw - 26.0, py + 7.0, 18.0, 17.0]) {
             return 900;
         }
-        if in_rect(mouse, [px + 60.0, py + ph - 28.0, pw - 120.0, 20.0]) {
+        if in_rect(mouse, [px + 60.0, py + ph - 30.0, pw - 120.0, 21.0]) {
             return 901;
         }
         return 0;
     }
     let l = main_layout(sw, sh);
-    if in_rect(mouse, [l.px + l.pw - 24.0, l.py + 4.0, 19.0, 18.0]) {
+    if in_rect(mouse, [l.px + l.pw - 26.0, l.py + 6.0, 18.0, 18.0]) {
         return 1;
     }
     for (i, (_, r)) in tab_rects(&l).iter().enumerate() {
@@ -2393,15 +2322,15 @@ fn compute_hover_id(mode: ScreenMode, sw: f32, sh: f32, mouse: [f32; 2], cs: &Cl
             return 10 + i as u32;
         }
     }
-    let by = l.py + 27.0;
-    let bh = l.ph - 32.0;
+    let by = l.py + 30.0;
+    let bh = l.ph - 36.0;
     match cs.tab {
         MainTab::Team => {
             let left_w = (l.pw * 0.43).clamp(164.0, 214.0);
-            let card_w = (left_w - 5.0) * 0.5;
+            let card_w = (left_w - 6.0) * 0.5;
             let card_h = ((bh - 10.0) / 3.0).floor().max(54.0);
             for slot in 0..MAX_PARTY {
-                let r = [l.px + 8.0 + ((slot % 2) as f32) * (card_w + 5.0), by + 2.0 + ((slot / 2) as f32) * (card_h + 4.0), card_w, card_h];
+                let r = [l.px + 10.0 + ((slot % 2) as f32) * (card_w + 6.0), by + 2.0 + ((slot / 2) as f32) * (card_h + 4.0), card_w, card_h];
                 if in_rect(mouse, r) && slot < cs.party.len() {
                     return 100 + slot as u32;
                 }
@@ -2411,7 +2340,7 @@ fn compute_hover_id(mode: ScreenMode, sw: f32, sh: f32, mouse: [f32; 2], cs: &Cl
             let left_w = (l.pw * 0.44).clamp(162.0, 212.0);
             let row_h = ((bh - 24.0) / 10.0).floor().clamp(15.0, 23.0);
             for i in 0..10 {
-                let r = [l.px + 8.0, by + 2.0 + (i as f32) * (row_h + 1.0), left_w, row_h];
+                let r = [l.px + 10.0, by + 2.0 + (i as f32) * (row_h + 1.0), left_w, row_h];
                 if in_rect(mouse, r) {
                     return 400 + i as u32;
                 }
@@ -2431,12 +2360,12 @@ pub fn on_screen_mouse_pressed(mouse: [f32; 2], button: i32) -> bool {
     let [sw, sh] = cs.last_screen_size;
 
     if cs.screen_mode == ScreenMode::HealingMachine {
-        let pw = (sw - 22.0).clamp(360.0, 444.0);
-        let ph = (sh - 18.0).clamp(198.0, 250.0);
+        let pw = (sw - 24.0).clamp(364.0, 448.0);
+        let ph = (sh - 20.0).clamp(200.0, 254.0);
         let px = (sw - pw) * 0.5;
         let py = (sh - ph) * 0.5;
-        let close_r = [px + pw - 24.0, py + 5.0, 18.0, 16.0];
-        let start_r = [px + 60.0, py + ph - 28.0, pw - 120.0, 20.0];
+        let close_r = [px + pw - 26.0, py + 7.0, 18.0, 17.0];
+        let start_r = [px + 60.0, py + ph - 30.0, pw - 120.0, 21.0];
         if in_rect(mouse, close_r) {
             cs.queue_sound("poke_beasts:ui.close", 0.50, 1.0);
             cs.close_screen_queued = true;
@@ -2452,7 +2381,7 @@ pub fn on_screen_mouse_pressed(mouse: [f32; 2], button: i32) -> bool {
 
     let l = main_layout(sw, sh);
 
-    let close_r = [l.px + l.pw - 24.0, l.py + 4.0, 19.0, 18.0];
+    let close_r = [l.px + l.pw - 26.0, l.py + 6.0, 18.0, 18.0];
     if in_rect(mouse, close_r) {
         cs.editing_name = false;
         cs.queue_sound("poke_beasts:ui.close", 0.50, 1.0);
@@ -2471,18 +2400,18 @@ pub fn on_screen_mouse_pressed(mouse: [f32; 2], button: i32) -> bool {
         }
     }
 
-    let by = l.py + 27.0;
-    let bh = l.ph - 32.0;
+    let by = l.py + 30.0;
+    let bh = l.ph - 36.0;
 
     match cs.tab {
         MainTab::Team => {
             let left_w = (l.pw * 0.43).clamp(164.0, 214.0);
-            let card_w = (left_w - 5.0) * 0.5;
+            let card_w = (left_w - 6.0) * 0.5;
             let card_h = ((bh - 10.0) / 3.0).floor().max(54.0);
             for slot in 0..MAX_PARTY {
                 let col = (slot % 2) as f32;
                 let row = (slot / 2) as f32;
-                let r = [l.px + 8.0 + col * (card_w + 5.0), by + 2.0 + row * (card_h + 4.0), card_w, card_h];
+                let r = [l.px + 10.0 + col * (card_w + 6.0), by + 2.0 + row * (card_h + 4.0), card_w, card_h];
                 if in_rect(mouse, r) && slot < cs.party.len() {
                     cs.selected_slot = slot;
                     cs.editing_name = false;
@@ -2495,13 +2424,13 @@ pub fn on_screen_mouse_pressed(mouse: [f32; 2], button: i32) -> bool {
             }
             let sel = cs.selected_slot;
             let sel_u8 = sel as u8;
-            let rx = l.px + left_w + 14.0;
-            let rw = l.pw - left_w - 22.0;
+            let rx = l.px + left_w + 18.0;
+            let rw = l.pw - left_w - 28.0;
             let top_h = (bh * 0.44).clamp(78.0, 112.0);
-            let nick_y = by + top_h + 6.0;
-            let nick_r = [rx + 6.0, nick_y, rw - 58.0, 16.0];
-            let up_r = [rx + rw - 48.0, nick_y, 20.0, 16.0];
-            let dn_r = [rx + rw - 26.0, nick_y, 20.0, 16.0];
+            let nick_y = by + top_h + 7.0;
+            let nick_r = [rx + 7.0, nick_y, rw - 60.0, 16.5];
+            let up_r = [rx + rw - 49.0, nick_y, 20.0, 16.5];
+            let dn_r = [rx + rw - 27.0, nick_y, 20.0, 16.5];
 
             if in_rect(mouse, nick_r) {
                 cs.editing_name = !cs.editing_name;
@@ -2524,17 +2453,17 @@ pub fn on_screen_mouse_pressed(mouse: [f32; 2], button: i32) -> bool {
                 return true;
             }
 
-            let rem_h = (bh - (top_h + 28.0)).max(72.0);
-            let rh = ((rem_h - 12.0) / 4.0).clamp(15.0, 21.0);
-            let r1 = nick_y + 19.0;
-            let r2 = r1 + rh + 3.0;
-            let r3 = r2 + rh + 3.0;
-            let r4 = r3 + rh + 3.0;
-            let btn_w = (rw - 16.0) * 0.5;
-            let ow = (rw - 20.0) / 3.0;
+            let rem_h = (bh - (top_h + 30.0)).max(72.0);
+            let rh = ((rem_h - 14.0) / 4.0).clamp(15.5, 21.0);
+            let r1 = nick_y + 20.0;
+            let r2 = r1 + rh + 3.5;
+            let r3 = r2 + rh + 3.5;
+            let r4 = r3 + rh + 3.5;
+            let btn_w = (rw - 18.0) * 0.5;
+            let ow = (rw - 22.0) / 3.0;
 
-            let b_dep = [rx + 6.0, r1, btn_w, rh];
-            let b_mnt = [rx + 10.0 + btn_w, r1, btn_w, rh];
+            let b_dep = [rx + 7.0, r1, btn_w, rh];
+            let b_mnt = [rx + 11.0 + btn_w, r1, btn_w, rh];
             if in_rect(mouse, b_dep) {
                 cs.queued_c2s.push(vec![OP_TOGGLE_DEPLOY, sel_u8]);
                 cs.queue_sound("poke_beasts:ui.click", 0.60, 1.0);
@@ -2546,9 +2475,9 @@ pub fn on_screen_mouse_pressed(mouse: [f32; 2], button: i32) -> bool {
                 cs.close_screen_queued = true;
                 return true;
             }
-            let b_atk = [rx + 6.0, r2, ow, rh];
-            let b_def = [rx + 10.0 + ow, r2, ow, rh];
-            let b_sty = [rx + 14.0 + ow * 2.0, r2, ow, rh];
+            let b_atk = [rx + 7.0, r2, ow, rh];
+            let b_def = [rx + 11.0 + ow, r2, ow, rh];
+            let b_sty = [rx + 15.0 + ow * 2.0, r2, ow, rh];
             if in_rect(mouse, b_atk) {
                 cs.queued_c2s.push(vec![OP_SET_ORDER, sel_u8, BeastOrder::Attack as u8]);
                 cs.queue_sound("poke_beasts:ui.click", 0.55, 1.1);
@@ -2564,8 +2493,8 @@ pub fn on_screen_mouse_pressed(mouse: [f32; 2], button: i32) -> bool {
                 cs.queue_sound("poke_beasts:ui.click", 0.55, 0.9);
                 return true;
             }
-            let b_pc = [rx + 6.0, r3, btn_w, rh];
-            let b_rel = [rx + 10.0 + btn_w, r3, btn_w, rh];
+            let b_pc = [rx + 7.0, r3, btn_w, rh];
+            let b_rel = [rx + 11.0 + btn_w, r3, btn_w, rh];
             if in_rect(mouse, b_pc) && cs.pc.len() < MAX_PC {
                 cs.queued_c2s.push(vec![OP_MOVE_TO_PC, sel_u8]);
                 cs.queue_sound("poke_beasts:fx.capture_pc", 0.55, 1.05);
@@ -2576,8 +2505,8 @@ pub fn on_screen_mouse_pressed(mouse: [f32; 2], button: i32) -> bool {
                 cs.queue_sound("poke_beasts:ui.close", 0.55, 0.85);
                 return true;
             }
-            let b_l = [rx + 6.0, r4, btn_w, rh];
-            let b_r = [rx + 10.0 + btn_w, r4, btn_w, rh];
+            let b_l = [rx + 7.0, r4, btn_w, rh];
+            let b_r = [rx + 11.0 + btn_w, r4, btn_w, rh];
             if !cs.incoming_trade.is_empty() {
                 if in_rect(mouse, b_l) {
                     cs.queued_c2s.push(vec![OP_ACCEPT_TRADE, sel_u8]);
@@ -2614,13 +2543,13 @@ pub fn on_screen_mouse_pressed(mouse: [f32; 2], button: i32) -> bool {
             }
         }
         MainTab::PcBox => {
-            let cw = (l.pw - 32.0) / 4.0;
+            let cw = (l.pw - 36.0) / 4.0;
             let ch = ((bh - 40.0) / 3.0).floor().max(48.0);
             let start = cs.pc_page * 12;
             for i in 0..12 {
                 let col = (i % 4) as f32;
                 let row = (i / 4) as f32;
-                let r = [l.px + 10.0 + col * (cw + 4.0), by + 16.0 + row * (ch + 4.0), cw, ch];
+                let r = [l.px + 12.0 + col * (cw + 4.0), by + 16.0 + row * (ch + 4.0), cw, ch];
                 if in_rect(mouse, r) && start + i < cs.pc.len() {
                     cs.queued_c2s.push(vec![OP_MOVE_FROM_PC, (start + i) as u8]);
                     cs.queue_sound("poke_beasts:ui.click", 0.60, 1.12);
@@ -2628,8 +2557,8 @@ pub fn on_screen_mouse_pressed(mouse: [f32; 2], button: i32) -> bool {
                 }
             }
             let py = by + bh - 18.0;
-            let prev_r = [l.px + 10.0, py, 78.0, 16.0];
-            let next_r = [l.px + l.pw - 88.0, py, 78.0, 16.0];
+            let prev_r = [l.px + 12.0, py, 78.0, 16.5];
+            let next_r = [l.px + l.pw - 90.0, py, 78.0, 16.5];
             if in_rect(mouse, prev_r) && cs.pc_page > 0 {
                 cs.pc_page -= 1;
                 cs.queue_sound("poke_beasts:ui.tab", 0.50, 0.95);
@@ -2644,8 +2573,8 @@ pub fn on_screen_mouse_pressed(mouse: [f32; 2], button: i32) -> bool {
         MainTab::Bestiary => {
             let total_pages = SPECIES.len().div_ceil(12);
             let py = by + bh - 18.0;
-            let prev_r = [l.px + 10.0, py, 78.0, 16.0];
-            let next_r = [l.px + l.pw - 88.0, py, 78.0, 16.0];
+            let prev_r = [l.px + 12.0, py, 78.0, 16.5];
+            let next_r = [l.px + l.pw - 90.0, py, 78.0, 16.5];
             if in_rect(mouse, prev_r) && cs.bestiary_page > 0 {
                 cs.bestiary_page -= 1;
                 cs.queue_sound("poke_beasts:ui.tab", 0.50, 0.95);
@@ -2662,16 +2591,16 @@ pub fn on_screen_mouse_pressed(mouse: [f32; 2], button: i32) -> bool {
             let row_h = ((bh - 24.0) / 10.0).floor().clamp(15.0, 23.0);
             let start = cs.recipe_page.min(1) * 10;
             for i in 0..10 {
-                let r = [l.px + 8.0, by + 2.0 + (i as f32) * (row_h + 1.0), left_w, row_h];
+                let r = [l.px + 10.0, by + 2.0 + (i as f32) * (row_h + 1.0), left_w, row_h];
                 if in_rect(mouse, r) && start + i < RECIPES.len() {
                     cs.recipe_idx = start + i;
                     cs.queue_sound("poke_beasts:ui.click", 0.50, 1.05);
                     return true;
                 }
             }
-            let py = by + bh - 17.0;
-            let p1 = [l.px + 8.0, py, (left_w - 4.0) * 0.5, 15.0];
-            let p2 = [l.px + 12.0 + (left_w - 4.0) * 0.5, py, (left_w - 4.0) * 0.5, 15.0];
+            let py = by + bh - 17.5;
+            let p1 = [l.px + 10.0, py, (left_w - 4.0) * 0.5, 16.0];
+            let p2 = [l.px + 14.0 + (left_w - 4.0) * 0.5, py, (left_w - 4.0) * 0.5, 16.0];
             if in_rect(mouse, p1) {
                 cs.recipe_page = 0;
                 cs.recipe_idx = 0;

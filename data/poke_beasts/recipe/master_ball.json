@@ -2,12 +2,12 @@
   "type": "minecraft:crafting_shaped",
   "pattern": [
     " D ",
-    "ABA",
-    " D "
+    "GBG",
+    " G "
   ],
   "key": {
     "D": "minecraft:diamond",
-    "A": "minecraft:amethyst_shard",
+    "G": "minecraft:gold_ingot",
     "B": "poke_beasts:great_ball"
   },
   "result": {

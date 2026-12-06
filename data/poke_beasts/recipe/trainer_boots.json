@@ -2,11 +2,11 @@
   "type": "minecraft:crafting_shaped",
   "pattern": [
     "R R",
-    "L L"
+    "W W"
   ],
   "key": {
     "R": "minecraft:red_wool",
-    "L": "minecraft:leather"
+    "W": "minecraft:white_wool"
   },
   "result": {
     "id": "poke_beasts:trainer_boots",

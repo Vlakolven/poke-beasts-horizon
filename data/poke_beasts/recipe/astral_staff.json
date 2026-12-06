@@ -1,13 +1,14 @@
 {
   "type": "minecraft:crafting_shaped",
   "pattern": [
-    " AA",
-    " BA",
-    "B  "
+    " G ",
+    " L ",
+    " P "
   ],
   "key": {
-    "A": "minecraft:amethyst_shard",
-    "B": "minecraft:blaze_rod"
+    "G": "minecraft:gold_ingot",
+    "L": "minecraft:lapis_lazuli",
+    "P": "minecraft:stick"
   },
   "result": {
     "id": "poke_beasts:astral_staff",

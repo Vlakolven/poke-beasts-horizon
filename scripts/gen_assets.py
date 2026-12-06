@@ -57,60 +57,149 @@ def make_grid(rows, palette):
     return out
 
 
+def clamp_u8(v: float) -> int:
+    return 0 if v < 0 else (255 if v > 255 else int(v))
+
+
 def solid_tex(base, accent=None, pattern="noise", eye=None, mouth=None):
-    """Create a rich 16x16 Minecraft-style shaded pixel texture."""
+    """Create a rich 32x32 artist-shaded organic creature texture (2x crispness on Horizon 64px atlas!)."""
     r0, g0, b0 = base
-    ar, ag, ab = accent if accent else (max(0, r0 - 30), max(0, g0 - 30), max(0, b0 - 30))
+    ar, ag, ab = accent if accent else (max(0, r0 - 34), max(0, g0 - 34), max(0, b0 - 34))
+    sz = 32
     grid = []
-    for y in range(16):
+    for y in range(sz):
         row = []
-        for x in range(16):
-            h = ((x * 37 + y * 73 + x * y * 13) % 19) - 9
-            r, g, b = r0 + h, g0 + h, b0 + h
+        # Soft vertical ambient occlusion + top-light shading
+        vy = y / (sz - 1)
+        shade = 1.10 - 0.24 * vy
+        for x in range(sz):
+            vx = abs(x - 15.5) / 15.5
+            edge_ao = 1.0 - 0.14 * (vx * vx)
+            s = shade * edge_ao
+            # Multi-frequency organic fur/skin grain
+            h1 = (((x * 37 + y * 73 + x * y * 13) ^ (x * 11)) % 17) - 8
+            h2 = (((x // 2) * 29 + (y // 2) * 53) % 13) - 6
+            grain = (h1 * 0.45 + h2 * 0.55)
+            r, g, b = r0 * s + grain, g0 * s + grain, b0 * s + grain
+
             if pattern == "spots":
-                if ((x % 6) in (1, 2) and (y % 6) in (1, 2)) or ((x + 3) % 6 in (1, 2) and (y + 3) % 6 in (1, 2)):
-                    r, g, b = ar + h // 2, ag + h // 2, ab + h // 2
+                # Organic rounded giraffe rosettes with darker core!
+                for cx, cy, rad in ((6, 6, 3.3), (18, 5, 3.6), (27, 8, 3.1), (11, 15, 3.8), (23, 17, 3.5), (5, 24, 3.4), (16, 26, 3.7), (27, 26, 3.0)):
+                    d = ((x - cx) ** 2 + (y - cy) ** 2) ** 0.5
+                    if d < rad:
+                        k = 0.85 if d < rad * 0.65 else 0.55
+                        r = r * (1 - k) + (ar * s + grain * 0.4) * k
+                        g = g * (1 - k) + (ag * s + grain * 0.4) * k
+                        b = b * (1 - k) + (ab * s + grain * 0.4) * k
             elif pattern == "stripes":
-                if (x + (y // 2)) % 4 == 0:
-                    r, g, b = ar, ag, ab
+                # Bold tapered tiger stripes with soft fur edge
+                wave = (x + int(2.6 * ((y % 8) - 3.5) * 0.35) + (y // 5)) % 8
+                if wave in (0, 1) and (y % 11) not in (5, 6):
+                    k = 0.92 if wave == 0 else 0.52
+                    r = r * (1 - k) + (ar + grain * 0.3) * k
+                    g = g * (1 - k) + (ag + grain * 0.3) * k
+                    b = b * (1 - k) + (ab + grain * 0.3) * k
             elif pattern == "scales":
-                if (x + y) % 3 == 0 or y % 4 == 0:
-                    r, g, b = ar + h // 2, ag + h // 2, ab + h // 2
+                # Overlapping beveled armor scales / hide plates
+                sx = (x + (y // 4) * 3) % 6
+                sy = y % 5
+                if sx == 0 or sy == 0:
+                    r, g, b = ar * s * 0.88, ag * s * 0.88, ab * s * 0.88
+                elif sx == 2 and sy == 2:
+                    r += 16; g += 16; b += 16
             elif pattern == "crystal":
-                if (x - y) % 5 == 0:
-                    r, g, b = min(255, ar + 35), min(255, ag + 35), min(255, ab + 35)
-                elif (x + y) % 6 == 0:
-                    r, g, b = max(0, r0 - 35), max(0, g0 - 35), max(0, b0 - 35)
+                # Faceted glowing crystalline planes
+                diag1 = (x - y) % 9
+                diag2 = (x + y) % 11
+                if diag1 in (0, 1):
+                    r, g, b = min(255, ar + 42), min(255, ag + 42), min(255, ab + 48)
+                elif diag2 in (0, 1):
+                    r, g, b = r0 * 0.72, g0 * 0.72, b0 * 0.78
+                elif diag1 == 4:
+                    r += 14; g += 18; b += 24
             elif pattern == "magma":
-                if (x * 3 + y * 5) % 11 in (0, 1):
-                    r, g, b = ar, ag, ab
+                # Glowing molten lava veins through dark basalt armor
+                v1 = abs(((x * 3 + y * 5) % 17) - 8)
+                v2 = abs(((x * 5 - y * 3) % 19) - 9)
+                if v1 <= 1 or v2 == 0:
+                    glow = 1.0 if (v1 == 0 or v2 == 0) else 0.65
+                    r = r * (1 - glow) + ar * glow
+                    g = g * (1 - glow) + ag * glow
+                    b = b * (1 - glow) + ab * glow
             elif pattern == "feathers":
-                if y % 3 == 0 and (x + y) % 2 == 0:
-                    r, g, b = ar, ag, ab
+                # Layered overlapping scalloped feathers
+                fx = (x + (y // 5) * 4) % 8
+                fy = y % 6
+                if fy == 5 or (fy == 4 and fx in (0, 7)):
+                    r, g, b = ar * s, ag * s, ab * s
+                elif fy == 1 and 2 <= fx <= 5:
+                    r += 18; g += 16; b += 12
             elif pattern == "mane":
-                if (x + y) % 2 == 0:
-                    r, g, b = ar + h, ag + h, ab + h
+                # Shaggy tufted royal mane streaks
+                streak = ((x * 5 + (y // 3) * 7) % 5)
+                if streak in (0, 1):
+                    r, g, b = ar * s + grain, ag * s + grain, ab * s + grain
+                elif streak == 3:
+                    r += 18; g += 12; b += 6
             elif pattern == "belly":
-                if y >= 10:
-                    r, g, b = ar + h // 2, ag + h // 2, ab + h // 2
+                # Smooth dark top fading cleanly into pale ocean belly
+                if y >= 19:
+                    k = min(1.0, (y - 18) / 3.0)
+                    r = r * (1 - k) + (ar * (1.04 - 0.10 * vy) + grain * 0.3) * k
+                    g = g * (1 - k) + (ag * (1.04 - 0.10 * vy) + grain * 0.3) * k
+                    b = b * (1 - k) + (ab * (1.04 - 0.10 * vy) + grain * 0.3) * k
             elif pattern == "penguin":
-                if 4 <= x <= 11 and y >= 4:
-                    r, g, b = ar + h // 3, ag + h // 3, ab + h // 3
-            row.append((max(0, min(255, r)), max(0, min(255, g)), max(0, min(255, b)), 255))
+                # Crisp tuxedo white oval belly framed by sleek slate-black feathers
+                dx = (x - 15.5) / 8.5
+                dy = (y - 19.0) / 12.5
+                if dx * dx + dy * dy < 1.0:
+                    r, g, b = ar * (1.04 - 0.08 * vy), ag * (1.04 - 0.08 * vy), ab * (1.04 - 0.08 * vy)
+
+            row.append((clamp_u8(r), clamp_u8(g), clamp_u8(b), 255))
         grid.append(row)
 
+    # Expressive 32x32 shaded face details (brows, multi-tone irises, pupils, double sparkle, snout/nostrils!)
     if eye:
         er, eg, eb = eye
-        for (ex, ey) in ((3, 5), (4, 5), (3, 6), (4, 6), (11, 5), (12, 5), (11, 6), (12, 6)):
-            grid[ey][ex] = (er, eg, eb, 255)
-        # Bright glint
-        grid[5][4] = (255, 255, 255, 255)
-        grid[5][12] = (255, 255, 255, 255)
+        dark_rim = (max(0, r0 // 4), max(0, g0 // 4), max(0, b0 // 4), 255)
+        pupil = (max(0, er // 5), max(0, eg // 5), max(0, eb // 5), 255)
+        bright_eye = (min(255, er + 45), min(255, eg + 45), min(255, eb + 45), 255)
+        # Subtle brow shadow above both eyes
+        for bx in list(range(5, 12)) + list(range(20, 27)):
+            cr, cg, cb, _ = grid[8][bx]
+            grid[8][bx] = (clamp_u8(cr * 0.72), clamp_u8(cg * 0.72), clamp_u8(cb * 0.72), 255)
+        for ox in (6, 21):
+            # 5x5 expressive eye socket with dark top lash, colored iris, pupil & white highlights
+            for dy in range(5):
+                for dx in range(5):
+                    px, py = ox + dx, 9 + dy
+                    if dy == 0:
+                        grid[py][px] = dark_rim
+                    elif (dx in (1, 2, 3)) and (dy in (1, 2, 3)):
+                        grid[py][px] = (er, eg, eb, 255) if dy < 3 else bright_eye
+                    else:
+                        grid[py][px] = (238, 242, 248, 255) if dy < 4 else dark_rim
+            # Dark pupil core + twin crisp highlights
+            grid[11][ox + 2] = pupil
+            grid[12][ox + 2] = pupil
+            grid[10][ox + 3] = (255, 255, 255, 255)
+            grid[12][ox + 1] = (240, 248, 255, 255)
     if mouth:
         mr, mg, mb = mouth
-        for x in range(5, 11):
-            grid[10][x] = (mr, mg, mb, 255)
-            grid[11][x] = (max(0, mr - 20), max(0, mg - 20), max(0, mb - 20), 255)
+        # Sculpted nose/muzzle bridge + nostrils + mouth line
+        for py in range(18, 25):
+            for px in range(10, 22):
+                edge = (px in (10, 21) or py in (18, 24))
+                if edge and (px in (10, 21) and py in (18, 24)):
+                    continue
+                k = 0.84 if edge else 1.04 - (py - 18) * 0.03
+                grid[py][px] = (clamp_u8(mr * k), clamp_u8(mg * k), clamp_u8(mb * k), 255)
+        # Crisp nostrils + subtle smile/fang line
+        nostril = (max(0, mr // 3), max(0, mg // 3), max(0, mb // 3), 255)
+        for (nx, ny) in ((12, 20), (13, 20), (18, 20), (19, 20)):
+            grid[ny][nx] = nostril
+        for mx in range(12, 20):
+            grid[23][mx] = nostril
     return grid
 
 
@@ -470,125 +559,153 @@ def write_rgba_buf(rel, w, h, buf):
     write_png(rel, w, h, rows)
 
 
+def rounded_sdf(x: float, y: float, w: float, h: float, rad: float) -> float:
+    """Signed distance to a rounded rectangle centered in [0,w] x [0,h] (negative inside)."""
+    qx = abs(x - w * 0.5) - (w * 0.5 - rad)
+    qy = abs(y - h * 0.5) - (h * 0.5 - rad)
+    ox = max(qx, 0.0)
+    oy = max(qy, 0.0)
+    return (ox * ox + oy * oy) ** 0.5 + min(max(qx, qy), 0.0) - rad
+
+
 def build_smash_gui_textures():
-    """Generate crisp Smash Bros Ultimate themed metallic/carbon PNG textures for DrawContext::sprite."""
-    # 1) smash_bg.png (256x144) — Carbon-weave obsidian arena with diagonal Smash emblem light beam!
-    w, h = 256, 144
+    """Generate supersampled anti-aliased ROUNDED 9-slice GUI textures for modern Nintendo/Smash styling."""
+    # 1) rbox_fill.png (48x48, r=12) — Pure white glossy rounded 9-slice fill (tintable to ANY color!)
+    w, h, rad = 48, 48, 12.0
+    buf = bytearray(w * h * 4)
+    for y in range(h):
+        gy = y / (h - 1)
+        lum = int(255 - gy * 24)
+        for x in range(w):
+            # 3x3 supersampled smooth anti-aliased rounded corners
+            hits = 0
+            for sy in (0.17, 0.5, 0.83):
+                for sx in (0.17, 0.5, 0.83):
+                    if rounded_sdf(x + sx, y + sy, w, h, rad) <= 0.0:
+                        hits += 1
+            a = int(hits * 255 / 9)
+            idx = (y * w + x) * 4
+            buf[idx:idx + 4] = bytes((lum, lum, lum, a))
+    write_rgba_buf(f"assets/{MOD}/textures/gui/rbox_fill.png", w, h, buf)
+
+    # 2) rbox_ring.png (48x48, r=12, 2.2px crisp outline) — Pure white anti-aliased rounded 9-slice border!
     buf = bytearray(w * h * 4)
     for y in range(h):
         for x in range(w):
-            # Subtle vertical metallic gradient
-            gy = y / (h - 1)
-            r = int(12 + gy * 10)
-            g = int(16 + gy * 12)
-            b = int(28 + gy * 20)
-            # Diagonal carbon-fiber weave pattern
-            if ((x + y) % 6 == 0) or ((x - y) % 12 == 0):
-                r += 5
-                g += 7
-                b += 11
-            # Subtle Smash cross light flare behind left/center
-            dx = abs(x - 68)
-            dy = abs(y - 84)
-            if dx < 14:
-                boost = int((14 - dx) * 1.1)
-                r = min(255, r + boost)
-                g = min(255, g + boost + 3)
-                b = min(255, b + boost + 8)
-            if dy < 8:
-                boost = int((8 - dy) * 1.4)
-                r = min(255, r + boost)
-                g = min(255, g + boost + 4)
-                b = min(255, b + boost + 10)
-            # Crisp metallic top/bottom rails & border
-            if y < 3 or y >= h - 3 or x < 2 or x >= w - 2:
-                r, g, b = 46, 74, 118
-            if y == 0 or y == h - 1:
-                r, g, b = 88, 178, 245
+            hits = 0
+            for sy in (0.17, 0.5, 0.83):
+                for sx in (0.17, 0.5, 0.83):
+                    d = rounded_sdf(x + sx, y + sy, w, h, rad)
+                    if -2.2 <= d <= 0.0:
+                        hits += 1
+            a = int(hits * 255 / 9)
             idx = (y * w + x) * 4
-            buf[idx:idx + 4] = bytes((r, g, b, 244))
+            buf[idx:idx + 4] = bytes((255, 255, 255, a))
+    write_rgba_buf(f"assets/{MOD}/textures/gui/rbox_ring.png", w, h, buf)
+
+    # 3) rcapsule.png (32x16, r=8) — Glossy full-pill capsule for rounded HP / XP / Ability / Stat bars!
+    w, h, rad = 32, 16, 7.6
+    buf = bytearray(w * h * 4)
+    for y in range(h):
+        gy = y / (h - 1)
+        # Subtle glossy candy highlight on top third of bar!
+        lum = 255 if gy < 0.38 else int(248 - (gy - 0.38) * 48)
+        for x in range(w):
+            hits = 0
+            for sy in (0.17, 0.5, 0.83):
+                for sx in (0.17, 0.5, 0.83):
+                    if rounded_sdf(x + sx, y + sy, w, h, rad) <= 0.0:
+                        hits += 1
+            a = int(hits * 255 / 9)
+            idx = (y * w + x) * 4
+            buf[idx:idx + 4] = bytes((lum, lum, lum, a))
+    write_rgba_buf(f"assets/{MOD}/textures/gui/rcapsule.png", w, h, buf)
+
+    # 4) smash_bg.png (256x144, r=12) — Sleek rounded obsidian-sapphire arena panel with soft radial glow
+    w, h, rad = 256, 144, 12.0
+    buf = bytearray(w * h * 4)
+    for y in range(h):
+        gy = y / (h - 1)
+        for x in range(w):
+            d = rounded_sdf(x + 0.5, y + 0.5, w, h, rad)
+            if d > 0.7:
+                a = 0
+                r = g = b = 0
+            else:
+                a = int(min(1.0, max(0.0, 0.7 - d)) * 246)
+                r = int(12 + gy * 8)
+                g = int(17 + gy * 11)
+                b = int(31 + gy * 18)
+                # Soft Smash radial ambient spotlight (top-left crimson-indigo + bottom-right cyan)
+                d1 = ((x - 54) ** 2 + (y - 36) ** 2) ** 0.5
+                if d1 < 110:
+                    f = (1.0 - d1 / 110.0) ** 2
+                    r = min(255, r + int(f * 26))
+                    g = min(255, g + int(f * 14))
+                    b = min(255, b + int(f * 40))
+                d2 = ((x - 208) ** 2 + (y - 110) ** 2) ** 0.5
+                if d2 < 120:
+                    f = (1.0 - d2 / 120.0) ** 2
+                    g = min(255, g + int(f * 20))
+                    b = min(255, b + int(f * 36))
+                # Subtle micro-dot matrix texture
+                if (x % 8 == 0) and (y % 8 == 0):
+                    r = min(255, r + 6); g = min(255, g + 9); b = min(255, b + 14)
+                # Smooth anti-aliased glowing rounded outer border (NO stray corners!)
+                if -2.0 <= d <= 0.2:
+                    r, g, b = 72, 186, 250
+                    a = int(min(1.0, max(0.0, 0.7 - d)) * 255)
+            idx = (y * w + x) * 4
+            buf[idx:idx + 4] = bytes((r, g, b, a))
     write_rgba_buf(f"assets/{MOD}/textures/gui/smash_bg.png", w, h, buf)
 
-    # 2) card_metal.png (128x64) — Brushed titanium fighter card plate with diagonal energy sheen
-    w, h = 128, 64
+    # 5) heal_bg.png (256x144, r=12) — Rounded PokéCenter biotech emerald-teal rounded glass panel!
     buf = bytearray(w * h * 4)
     for y in range(h):
         for x in range(w):
-            gy = y / (h - 1)
-            r = int(22 + (1.0 - gy) * 16)
-            g = int(30 + (1.0 - gy) * 20)
-            b = int(48 + (1.0 - gy) * 28)
-            # Brushed horizontal metal grain + diagonal glossy sheen band
-            if y % 3 == 0:
-                r += 4; g += 5; b += 7
-            diag = abs((x - y * 1.6) - 24.0)
-            if diag < 10.0:
-                glow = int((10.0 - diag) * 2.2)
-                r = min(255, r + glow)
-                g = min(255, g + glow + 3)
-                b = min(255, b + glow + 7)
-            if x == 0 or x == w - 1 or y == 0 or y == h - 1:
-                r, g, b = 74, 108, 158
+            d = rounded_sdf(x + 0.5, y + 0.5, w, h, rad)
+            if d > 0.7:
+                a = 0; r = g = b = 0
+            else:
+                a = int(min(1.0, max(0.0, 0.7 - d)) * 246)
+                r, g, b = 10, 22, 34
+                dist = ((x - 128) ** 2 + (y - 72) ** 2) ** 0.5
+                # Subtle glowing Pokéball ring watermark in center!
+                if 42 <= dist <= 46 or 12 <= dist <= 15 or (abs(y - 72) <= 1 and 15 <= dist <= 42):
+                    r += 10; g += 28; b += 34
+                if dist < 110:
+                    f = (1.0 - dist / 110.0) ** 1.6
+                    g = min(255, g + int(f * 32))
+                    b = min(255, b + int(f * 38))
+                if -2.0 <= d <= 0.2:
+                    r, g, b = 74, 226, 168
+                    a = int(min(1.0, max(0.0, 0.7 - d)) * 255)
             idx = (y * w + x) * 4
-            buf[idx:idx + 4] = bytes((r, g, b, 236))
-    write_rgba_buf(f"assets/{MOD}/textures/gui/card_metal.png", w, h, buf)
-
-    # 3) heal_bg.png (256x144) — Pokémon Center biotech healing bay glass & glowing circuit grid
-    w, h = 256, 144
-    buf = bytearray(w * h * 4)
-    for y in range(h):
-        for x in range(w):
-            r, g, b = 10, 22, 34
-            if x % 16 == 0 or y % 16 == 0:
-                r, g, b = 18, 44, 64
-            # Soft emerald-cyan center halo
-            dist = ((x - 128) ** 2 + (y - 72) ** 2) ** 0.5
-            if dist < 96:
-                f = (96.0 - dist) / 96.0
-                g = min(255, g + int(f * 36))
-                b = min(255, b + int(f * 42))
-            if y < 3 or y >= h - 3 or x < 2 or x >= w - 2:
-                r, g, b = 62, 212, 168
-            idx = (y * w + x) * 4
-            buf[idx:idx + 4] = bytes((r, g, b, 246))
+            buf[idx:idx + 4] = bytes((r, g, b, a))
     write_rgba_buf(f"assets/{MOD}/textures/gui/heal_bg.png", w, h, buf)
 
-    # 4) craft_grid.png (96x96) — Recessed metallic 3x3 crafting table texture
+    # 6) craft_grid.png (96x96, r=8) — Rounded 3x3 crafting table with 9 individually rounded dark slots!
     w, h = 96, 96
     buf = bytearray(w * h * 4)
     for y in range(h):
         for x in range(w):
-            r, g, b = 18, 24, 38
-            cx, cy = x % 32, y % 32
-            if 3 <= cx <= 28 and 3 <= cy <= 28:
-                r, g, b = 11, 15, 25
-                if cx == 3 or cy == 3:
-                    r, g, b = 6, 8, 15
-                elif cx == 28 or cy == 28:
-                    r, g, b = 52, 74, 112
-            if x == 0 or y == 0 or x == w - 1 or y == h - 1:
-                r, g, b = 250, 204, 48
-            idx = (y * w + x) * 4
-            buf[idx:idx + 4] = bytes((r, g, b, 245))
-    write_rgba_buf(f"assets/{MOD}/textures/gui/craft_grid.png", w, h, buf)
-
-    # 5) hud_plate.png (160x48) — Smash Ultimate dark metallic HUD combat plate
-    w, h = 160, 48
-    buf = bytearray(w * h * 4)
-    for y in range(h):
-        for x in range(w):
-            r, g, b, a = 14, 20, 34, 232
-            # Angled Smash cut on top-right & bottom-left corners!
-            if x + (h - 1 - y) * 0.35 > w - 2 or x < y * 0.25:
-                a = 0
+            d_outer = rounded_sdf(x + 0.5, y + 0.5, w, h, 8.0)
+            if d_outer > 0.7:
+                a = 0; r = g = b = 0
             else:
-                if (x + y) % 5 == 0:
-                    r += 5; g += 7; b += 11
-                if y <= 1 or y >= h - 2:
-                    r, g, b = 56, 189, 248
+                a = int(min(1.0, max(0.0, 0.7 - d_outer)) * 246)
+                r, g, b = 18, 25, 40
+                cx, cy = x % 32, y % 32
+                d_cell = rounded_sdf(cx + 0.5, cy + 0.5, 32.0, 32.0, 5.5)
+                if d_cell < -2.2:
+                    r, g, b = 10, 14, 24
+                elif d_cell < -1.0:
+                    r, g, b = 46, 66, 102
+                if -1.6 <= d_outer <= 0.2:
+                    r, g, b = 250, 204, 52
             idx = (y * w + x) * 4
             buf[idx:idx + 4] = bytes((r, g, b, a))
-    write_rgba_buf(f"assets/{MOD}/textures/gui/hud_plate.png", w, h, buf)
+    write_rgba_buf(f"assets/{MOD}/textures/gui/craft_grid.png", w, h, buf)
 
 
 def build_healing_machine_block():
@@ -746,11 +863,14 @@ def build_mob_textures():
         "mob_storm_face": ((64, 82, 136), (250, 218, 66), "noise", (255, 238, 74), (245, 198, 42)),
         "mob_crystal_scales": ((124, 96, 234), (118, 238, 255), "crystal", None, None),
         "mob_crystal_face": ((142, 108, 248), (148, 246, 255), "crystal", (172, 255, 255), (216, 168, 255)),
-        # Accent textures (ivory tusk, gold beak, crimson claw)
-        "mob_ivory": ((244, 238, 220), (218, 210, 188), "noise", None, None),
+        # Accent textures (ivory tusk, gold flame, obsidian hoof/claw, snow belly)
+        "mob_ivory": ((246, 240, 224), (214, 204, 180), "noise", None, None),
+        "mob_gold_flame": ((255, 210, 48), (255, 118, 22), "feathers", None, None),
+        "mob_dark_hoof": ((36, 32, 34), (20, 18, 22), "noise", None, None),
+        "mob_white_belly": ((242, 246, 252), (214, 222, 234), "noise", None, None),
     }
     for name, (base, accent, pat, eye, mouth) in specs.items():
-        write_png(f"assets/{MOD}/textures/block/{name}.png", 16, 16, solid_tex(base, accent, pat, eye, mouth))
+        write_png(f"assets/{MOD}/textures/block/{name}.png", 32, 32, solid_tex(base, accent, pat, eye, mouth))
 
 
 def build_items_and_recipes():
@@ -874,28 +994,30 @@ def build_items_and_recipes():
         ],
     })
 
-    # Recipes
+    # Simplified, fun, early-game accessible survival recipes!
     recipes = {
-        "capture_ball": ([" R ", "IAI", " I "], {"R": "minecraft:red_dye", "I": "minecraft:iron_ingot", "A": "minecraft:redstone"}, f"{MOD}:capture_ball", 4),
-        "great_ball": ([" L ", "GBG", " G "], {"L": "minecraft:lapis_lazuli", "G": "minecraft:gold_ingot", "B": f"{MOD}:capture_ball"}, f"{MOD}:great_ball", 2),
-        "dark_ball": ([" O ", "EBE", " O "], {"O": "minecraft:obsidian", "E": "minecraft:ender_pearl", "B": f"{MOD}:great_ball"}, f"{MOD}:dark_ball", 2),
-        "master_ball": ([" D ", "ABA", " D "], {"D": "minecraft:diamond", "A": "minecraft:amethyst_shard", "B": f"{MOD}:great_ball"}, f"{MOD}:master_ball", 2),
-        "beast_whistle": ([" G ", "GAG", " S "], {"G": "minecraft:gold_ingot", "A": "minecraft:amethyst_shard", "S": "minecraft:string"}, f"{MOD}:beast_whistle", 1),
+        "capture_ball": ([" R ", "PIP", " P "], {"R": "minecraft:red_dye", "I": "minecraft:iron_ingot", "P": "minecraft:cobblestone"}, f"{MOD}:capture_ball", 4),
+        "great_ball": ([" C ", "IBI", " I "], {"C": "minecraft:coal", "I": "minecraft:iron_ingot", "B": f"{MOD}:capture_ball"}, f"{MOD}:great_ball", 4),
+        "dark_ball": ([" C ", "CBC", " C "], {"C": "minecraft:coal", "B": f"{MOD}:capture_ball"}, f"{MOD}:dark_ball", 4),
+        "master_ball": ([" D ", "GBG", " G "], {"D": "minecraft:diamond", "G": "minecraft:gold_ingot", "B": f"{MOD}:great_ball"}, f"{MOD}:master_ball", 2),
+        "beast_whistle": ([" I ", "ISI", " S "], {"I": "minecraft:iron_ingot", "S": "minecraft:string"}, f"{MOD}:beast_whistle", 1),
         "recipe_book": ([" R ", "PBP", " P "], {"R": "minecraft:redstone", "P": "minecraft:paper", "B": "minecraft:book"}, f"{MOD}:recipe_book", 1),
-        "beast_saddle": (["LLL", "GAG", "I I"], {"L": "minecraft:leather", "G": "minecraft:gold_ingot", "A": "minecraft:amethyst_shard", "I": "minecraft:iron_ingot"}, f"{MOD}:beast_saddle", 1),
-        "xp_candy": ([" S ", "SLS", " S "], {"S": "minecraft:sugar", "L": "minecraft:lapis_lazuli"}, f"{MOD}:xp_candy", 4),
-        "healing_machine": (["IGI", "RDR", "III"], {"I": "minecraft:iron_ingot", "G": "minecraft:glass", "R": "minecraft:redstone_block", "D": "minecraft:diamond"}, f"{MOD}:healing_machine", 1),
-        "beast_blade": ([" A ", " D ", " G "], {"A": "minecraft:amethyst_shard", "D": "minecraft:diamond", "G": "minecraft:gold_ingot"}, f"{MOD}:beast_blade", 1),
-        "tamer_whip": (["  S", " LS", "L  "], {"S": "minecraft:string", "L": "minecraft:leather"}, f"{MOD}:tamer_whip", 1),
-        "astral_staff": ([" AA", " BA", "B  "], {"A": "minecraft:amethyst_shard", "B": "minecraft:blaze_rod"}, f"{MOD}:astral_staff", 1),
-        "trainer_cap": (["RRR", "L L"], {"R": "minecraft:red_wool", "L": "minecraft:leather"}, f"{MOD}:trainer_cap", 1),
-        "trainer_jacket": (["B B", "LLL", "LGL"], {"B": "minecraft:blue_wool", "L": "minecraft:leather", "G": "minecraft:gold_ingot"}, f"{MOD}:trainer_jacket", 1),
-        "trainer_pants": (["LLL", "L L", "I I"], {"L": "minecraft:leather", "I": "minecraft:iron_ingot"}, f"{MOD}:trainer_pants", 1),
-        "trainer_boots": (["R R", "L L"], {"R": "minecraft:red_wool", "L": "minecraft:leather"}, f"{MOD}:trainer_boots", 1),
-        "alpha_crown": (["GAG", "DDD"], {"G": "minecraft:gold_ingot", "A": "minecraft:amethyst_shard", "D": "minecraft:diamond"}, f"{MOD}:alpha_crown", 1),
-        "alpha_chestplate": (["D D", "DAD", "GDG"], {"D": "minecraft:diamond", "A": "minecraft:amethyst_shard", "G": "minecraft:gold_ingot"}, f"{MOD}:alpha_chestplate", 1),
-        "alpha_leggings": (["DDD", "G G", "D D"], {"D": "minecraft:diamond", "G": "minecraft:gold_ingot"}, f"{MOD}:alpha_leggings", 1),
-        "alpha_boots": (["G G", "D D"], {"G": "minecraft:gold_ingot", "D": "minecraft:diamond"}, f"{MOD}:alpha_boots", 1),
+        "beast_saddle": (["LLL", "SIS"], {"L": "minecraft:leather", "S": "minecraft:string", "I": "minecraft:iron_ingot"}, f"{MOD}:beast_saddle", 1),
+        "xp_candy": ([" S ", "SWS", " S "], {"S": "minecraft:sugar", "W": "minecraft:wheat"}, f"{MOD}:xp_candy", 4),
+        "healing_machine": (["IGI", "IRI", "III"], {"I": "minecraft:iron_ingot", "G": "minecraft:glass", "R": "minecraft:redstone"}, f"{MOD}:healing_machine", 1),
+        "beast_blade": ([" I ", " D ", " P "], {"I": "minecraft:iron_ingot", "D": "minecraft:diamond", "P": "minecraft:stick"}, f"{MOD}:beast_blade", 1),
+        "tamer_whip": (["  S", " PS", "P  "], {"S": "minecraft:string", "P": "minecraft:stick"}, f"{MOD}:tamer_whip", 1),
+        "astral_staff": ([" G ", " L ", " P "], {"G": "minecraft:gold_ingot", "L": "minecraft:lapis_lazuli", "P": "minecraft:stick"}, f"{MOD}:astral_staff", 1),
+        # Trainer Outfit: SUPER EASY wool crafts (accessible in first 5 minutes!)
+        "trainer_cap": (["RRR", "R R"], {"R": "minecraft:red_wool"}, f"{MOD}:trainer_cap", 1),
+        "trainer_jacket": (["B B", "BBB", "BWB"], {"B": "minecraft:blue_wool", "W": "minecraft:white_wool"}, f"{MOD}:trainer_jacket", 1),
+        "trainer_pants": (["BBB", "B B", "W W"], {"B": "minecraft:blue_wool", "W": "minecraft:white_wool"}, f"{MOD}:trainer_pants", 1),
+        "trainer_boots": (["R R", "W W"], {"R": "minecraft:red_wool", "W": "minecraft:white_wool"}, f"{MOD}:trainer_boots", 1),
+        # Alpha Champion Set: reachable mid-game (Iron + Gold + 1 Diamond, zero Amethyst!)
+        "alpha_crown": (["GDG", "I I"], {"G": "minecraft:gold_ingot", "D": "minecraft:diamond", "I": "minecraft:iron_ingot"}, f"{MOD}:alpha_crown", 1),
+        "alpha_chestplate": (["I I", "GDG", "III"], {"I": "minecraft:iron_ingot", "G": "minecraft:gold_ingot", "D": "minecraft:diamond"}, f"{MOD}:alpha_chestplate", 1),
+        "alpha_leggings": (["GGG", "I I", "I I"], {"G": "minecraft:gold_ingot", "I": "minecraft:iron_ingot"}, f"{MOD}:alpha_leggings", 1),
+        "alpha_boots": (["G G", "I I"], {"G": "minecraft:gold_ingot", "I": "minecraft:iron_ingot"}, f"{MOD}:alpha_boots", 1),
     }
     for rname, (pattern, key, res_id, count) in recipes.items():
         write_json(f"data/{MOD}/recipe/{rname}.json", {

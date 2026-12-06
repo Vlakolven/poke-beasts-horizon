@@ -2,12 +2,12 @@
   "type": "minecraft:crafting_shaped",
   "pattern": [
     " S ",
-    "SLS",
+    "SWS",
     " S "
   ],
   "key": {
     "S": "minecraft:sugar",
-    "L": "minecraft:lapis_lazuli"
+    "W": "minecraft:wheat"
   },
   "result": {
     "id": "poke_beasts:xp_candy",

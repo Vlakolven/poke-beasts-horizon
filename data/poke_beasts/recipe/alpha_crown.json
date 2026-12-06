@@ -1,13 +1,13 @@
 {
   "type": "minecraft:crafting_shaped",
   "pattern": [
-    "GAG",
-    "DDD"
+    "GDG",
+    "I I"
   ],
   "key": {
     "G": "minecraft:gold_ingot",
-    "A": "minecraft:amethyst_shard",
-    "D": "minecraft:diamond"
+    "D": "minecraft:diamond",
+    "I": "minecraft:iron_ingot"
   },
   "result": {
     "id": "poke_beasts:alpha_crown",

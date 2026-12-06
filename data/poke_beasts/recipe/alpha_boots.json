@@ -2,11 +2,11 @@
   "type": "minecraft:crafting_shaped",
   "pattern": [
     "G G",
-    "D D"
+    "I I"
   ],
   "key": {
     "G": "minecraft:gold_ingot",
-    "D": "minecraft:diamond"
+    "I": "minecraft:iron_ingot"
   },
   "result": {
     "id": "poke_beasts:alpha_boots",

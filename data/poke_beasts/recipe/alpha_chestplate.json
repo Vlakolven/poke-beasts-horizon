@@ -1,14 +1,14 @@
 {
   "type": "minecraft:crafting_shaped",
   "pattern": [
-    "D D",
-    "DAD",
-    "GDG"
+    "I I",
+    "GDG",
+    "III"
   ],
   "key": {
-    "D": "minecraft:diamond",
-    "A": "minecraft:amethyst_shard",
-    "G": "minecraft:gold_ingot"
+    "I": "minecraft:iron_ingot",
+    "G": "minecraft:gold_ingot",
+    "D": "minecraft:diamond"
   },
   "result": {
     "id": "poke_beasts:alpha_chestplate",

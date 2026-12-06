@@ -78,6 +78,11 @@ pub struct ModKeys {
     pub v_blaze_rod: ItemKey,
     pub v_red_wool: ItemKey,
     pub v_blue_wool: ItemKey,
+    pub v_white_wool: ItemKey,
+    pub v_cobblestone: ItemKey,
+    pub v_coal: ItemKey,
+    pub v_stick: ItemKey,
+    pub v_wheat: ItemKey,
     pub v_paper: ItemKey,
     pub v_book: ItemKey,
     pub treat_beef: ItemKey,
@@ -147,6 +152,11 @@ pub fn init_keys_from_registrar(r: &mut dyn Registrar) {
         v_blaze_rod: r.item_key("minecraft:blaze_rod"),
         v_red_wool: r.item_key("minecraft:red_wool"),
         v_blue_wool: r.item_key("minecraft:blue_wool"),
+        v_white_wool: r.item_key("minecraft:white_wool"),
+        v_cobblestone: r.item_key("minecraft:cobblestone"),
+        v_coal: r.item_key("minecraft:coal"),
+        v_stick: r.item_key("minecraft:stick"),
+        v_wheat: r.item_key("minecraft:wheat"),
         v_paper: r.item_key("minecraft:paper"),
         v_book: r.item_key("minecraft:book"),
         treat_beef: r.item_key("minecraft:cooked_beef"),
@@ -1569,7 +1579,9 @@ fn toggle_mount(host: &mut dyn ServerHost, player: PlayerRef, slot: usize) {
         };
         let _ = p_ent.stop_riding(host);
         if was_ours {
-            let _ = MobRef::new(veh).set_no_ai(host, false);
+            let m = MobRef::new(veh);
+            let _ = m.set_ai_paused(host, false);
+            let _ = m.set_no_ai(host, false);
             let _ = veh.set_no_gravity(host, false);
             let _ = player.action_bar(host, Text::literal("§bTe bajaste de tu compañero."));
             sync_player(host, player);
@@ -1594,14 +1606,16 @@ fn toggle_mount(host: &mut dyn ServerHost, player: PlayerRef, slot: usize) {
     };
 
     if p_ent.start_riding(host, ent, true) {
-        // Lock vanilla mob AI completely so it NEVER wanders or turns on its own!
+        // Pause AI brain/goals while keeping full physics running (`set_ai_paused`, NEVER `set_no_ai` which freezes velocity!)
         let mob = MobRef::new(ent);
         let _ = mob.stop(host);
         let _ = mob.set_target(host, None);
         let _ = mob.set_brain_target(host, None);
-        let _ = mob.set_no_ai(host, true);
+        let _ = mob.set_no_ai(host, false);
+        let _ = mob.set_ai_paused(host, true);
         if let Some(rot) = p_ent.rotation(host) {
             let _ = ent.set_rotation(host, rot[0], rot[1].clamp(-40.0, 40.0));
+            let _ = ent.set_head_yaw(host, rot[0]);
         }
 
         let mount_kind = {
@@ -1619,17 +1633,17 @@ fn toggle_mount(host: &mut dyn ServerHost, player: PlayerRef, slot: usize) {
             let _ = ent.set_no_gravity(host, true);
             let _ = player.action_bar(
                 host,
-                Text::literal("§b✈ Vuelo Total: WASD volar · [ESPACIO] subir · [SHIFT] bajar · [B] habilidad · [M] desmontar"),
+                Text::literal("§b✈ Vuelo Total: WASD + mira arriba/abajo · [ESPACIO] subir · [CTRL] turbo · [M/SHIFT] bajar"),
             );
         } else if mount_kind == MountKind::Aquatic {
             let _ = player.action_bar(
                 host,
-                Text::literal("§3🌊 Control Acuático: WASD nadar/correr · [ESPACIO] subir · [SHIFT] bucear · [B] habilidad · [M] bajar"),
+                Text::literal("§3🌊 Montura Acuática: WASD + mira para bucear · [ESPACIO] subir · [CTRL] turbo · [M/SHIFT] bajar"),
             );
         } else {
             let _ = player.action_bar(
                 host,
-                Text::literal("§a⚡ Control Total: WASD dirigir · [CTRL] turbo · [ESPACIO] saltar · [B] habilidad · [M] desmontar"),
+                Text::literal("§a⚡ Montura Terrestre: WASD dirigir · [ESPACIO] saltar · [CTRL] turbo · [M/SHIFT] bajar"),
             );
         }
         sync_player(host, player);
@@ -1656,19 +1670,21 @@ fn handle_mount_input(host: &mut dyn ServerHost, player: PlayerRef, flags: u8, y
         )
     };
 
-    // Keep AI locked & force body + head to ALWAYS look exactly where the rider aims!
+    // Keep AI brain paused while physics runs, forcing body & head to ALWAYS match rider aim!
     let mob = MobRef::new(veh);
-    let _ = mob.set_no_ai(host, true);
-    let clamped_pitch = pitch.clamp(-42.0, 42.0);
+    let _ = mob.set_no_ai(host, false);
+    let _ = mob.set_ai_paused(host, true);
+    let clamped_pitch = pitch.clamp(-48.0, 48.0);
     let _ = veh.set_rotation(host, yaw, clamped_pitch);
+    let _ = veh.set_head_yaw(host, yaw);
 
     let buffs = compute_trainer_buffs(host, player);
-    let sprint_mult = if (flags & MFLAG_SPRINT) != 0 { 1.42 } else { 1.0 };
+    let sprint_mult = if (flags & MFLAG_SPRINT) != 0 { 1.45 } else { 1.0 };
     let base_spd = match mount_kind {
-        MountKind::Flying => 0.78,
-        MountKind::FastGround => 0.68,
-        MountKind::Aquatic => 0.66,
-        MountKind::Ground => 0.54,
+        MountKind::Flying => 0.85,
+        MountKind::FastGround => 0.78,
+        MountKind::Aquatic => 0.74,
+        MountKind::Ground => 0.64,
     };
     let spd = f64::from(base_spd * buffs.speed_mult * nat_spd * sprint_mult);
 
@@ -1677,15 +1693,6 @@ fn handle_mount_input(host: &mut dyn ServerHost, player: PlayerRef, flags: u8, y
     let fwd_z = yaw_rad.cos();
     let right_x = -fwd_z;
     let right_z = fwd_x;
-
-    if let Some(vp) = veh.position(host) {
-        let look_pt = [
-            vp[0] + fwd_x * 12.0,
-            vp[1] + 1.2 - f64::from(clamped_pitch).to_radians().sin() * 10.0,
-            vp[2] + fwd_z * 12.0,
-        ];
-        let _ = mob.look_at(host, look_pt);
-    }
 
     let mut mx = 0.0f64;
     let mut mz = 0.0f64;
@@ -1742,11 +1749,10 @@ fn handle_mount_input(host: &mut dyn ServerHost, player: PlayerRef, flags: u8, y
         MountKind::Flying => {
             let _ = veh.set_no_gravity(host, true);
             if (flags & MFLAG_JUMP) != 0 {
-                0.52 * f64::from(buffs.speed_mult)
-            } else if (flags & MFLAG_SNEAK) != 0 {
-                -0.48 * f64::from(buffs.speed_mult)
+                0.56 * f64::from(buffs.speed_mult)
             } else if len > 0.01 {
-                (-f64::from(pitch).to_radians().sin() * spd * 0.72).clamp(-0.45, 0.45)
+                // Smooth 3D flight following look pitch (look up = soar, look down = dive, no Shift needed!)
+                (-f64::from(pitch).to_radians().sin() * spd * 0.90).clamp(-0.56, 0.56)
             } else {
                 0.0
             }
@@ -1754,9 +1760,9 @@ fn handle_mount_input(host: &mut dyn ServerHost, player: PlayerRef, flags: u8, y
         MountKind::Aquatic if in_water => {
             let _ = veh.set_no_gravity(host, false);
             if (flags & MFLAG_JUMP) != 0 {
-                0.38
-            } else if (flags & MFLAG_SNEAK) != 0 {
-                -0.34
+                0.42
+            } else if len > 0.01 {
+                (-f64::from(pitch).to_radians().sin() * spd * 0.85).clamp(-0.42, 0.42)
             } else {
                 0.02
             }
@@ -1766,7 +1772,7 @@ fn handle_mount_input(host: &mut dyn ServerHost, player: PlayerRef, flags: u8, y
             if (flags & MFLAG_JUMP) != 0 && (on_ground || in_water) {
                 0.62
             } else if auto_step {
-                0.46
+                0.48
             } else if on_ground {
                 cur_vel[1].min(0.0)
             } else {
@@ -3191,7 +3197,9 @@ pub fn on_level_tick_post(host: &mut dyn ServerHost, level: LevelRef) {
                 continue;
             }
             act.mounted = false;
-            let _ = MobRef::new(act.entity).set_no_ai(host, false);
+            let m = MobRef::new(act.entity);
+            let _ = m.set_ai_paused(host, false);
+            let _ = m.set_no_ai(host, false);
             let _ = act.entity.set_no_gravity(host, false);
             if let Some(entry) = state().lock().unwrap().active.get_mut(&eid) {
                 entry.mounted = false;

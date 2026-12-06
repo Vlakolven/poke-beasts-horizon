@@ -1,14 +1,14 @@
 {
   "type": "minecraft:crafting_shaped",
   "pattern": [
-    " A ",
+    " I ",
     " D ",
-    " G "
+    " P "
   ],
   "key": {
-    "A": "minecraft:amethyst_shard",
+    "I": "minecraft:iron_ingot",
     "D": "minecraft:diamond",
-    "G": "minecraft:gold_ingot"
+    "P": "minecraft:stick"
   },
   "result": {
     "id": "poke_beasts:beast_blade",

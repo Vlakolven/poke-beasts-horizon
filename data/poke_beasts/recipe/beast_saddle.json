@@ -2,13 +2,11 @@
   "type": "minecraft:crafting_shaped",
   "pattern": [
     "LLL",
-    "GAG",
-    "I I"
+    "SIS"
   ],
   "key": {
     "L": "minecraft:leather",
-    "G": "minecraft:gold_ingot",
-    "A": "minecraft:amethyst_shard",
+    "S": "minecraft:string",
     "I": "minecraft:iron_ingot"
   },
   "result": {

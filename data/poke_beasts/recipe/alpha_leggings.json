@@ -1,13 +1,13 @@
 {
   "type": "minecraft:crafting_shaped",
   "pattern": [
-    "DDD",
-    "G G",
-    "D D"
+    "GGG",
+    "I I",
+    "I I"
   ],
   "key": {
-    "D": "minecraft:diamond",
-    "G": "minecraft:gold_ingot"
+    "G": "minecraft:gold_ingot",
+    "I": "minecraft:iron_ingot"
   },
   "result": {
     "id": "poke_beasts:alpha_leggings",

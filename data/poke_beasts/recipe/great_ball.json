@@ -1,17 +1,17 @@
 {
   "type": "minecraft:crafting_shaped",
   "pattern": [
-    " L ",
-    "GBG",
-    " G "
+    " C ",
+    "IBI",
+    " I "
   ],
   "key": {
-    "L": "minecraft:lapis_lazuli",
-    "G": "minecraft:gold_ingot",
+    "C": "minecraft:coal",
+    "I": "minecraft:iron_ingot",
     "B": "poke_beasts:capture_ball"
   },
   "result": {
     "id": "poke_beasts:great_ball",
-    "count": 2
+    "count": 4
   }
 }
