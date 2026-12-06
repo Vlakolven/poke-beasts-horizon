@@ -14,6 +14,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       HORIZON_SDK_COMMIT: f1bb66f353cf67f2aa4665293fc75c8d91186fc7
+      HORIZON_SDK_BASE: /tmp/horizon-sdk-mirror
       RUST_TOOLCHAIN: "1.99.1"
     steps:
       - uses: actions/checkout@v4
@@ -24,13 +25,12 @@ jobs:
           rustup default ${{ env.RUST_TOOLCHAIN }}
           rustup target add wasm32-unknown-unknown --toolchain ${{ env.RUST_TOOLCHAIN }}
 
-      - name: Cache cargo-horizon-mod binary
+      - name: Restore cargo-horizon-mod cache
         id: cache-tool
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: ~/.cargo/bin/cargo-horizon-mod
           key: cargo-horizon-mod-${{ env.HORIZON_SDK_COMMIT }}
-          save-always: true
 
       - name: Build cargo-horizon-mod from official dl.playhorizon.dev source
         if: steps.cache-tool.outputs.cache-hit != 'true'
@@ -41,25 +41,31 @@ jobs:
           cargo install --locked --path /tmp/horizon-src/crates/cargo-horizon-mod
           rm -rf /tmp/horizon-src /tmp/horizon-source.tar.gz
 
-      - name: Fetch pinned Horizon f1bb66f SDK api-source
+      - name: Save cargo-horizon-mod cache
+        if: steps.cache-tool.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cargo/bin/cargo-horizon-mod
+          key: cargo-horizon-mod-${{ env.HORIZON_SDK_COMMIT }}
+
+      - name: Mirror signed Horizon f1bb66f SDK from dl.playhorizon.dev
         run: |
-          mkdir -p .horizon/sdk/api
-          curl -fsSL "https://dl.playhorizon.dev/sdk-${{ env.HORIZON_SDK_COMMIT }}/api-source.tar.xz" -o /tmp/api-source.tar.xz
-          tar -xJf /tmp/api-source.tar.xz -C .horizon/sdk/api
-          curl -fsSL "https://dl.playhorizon.dev/sdk-${{ env.HORIZON_SDK_COMMIT }}/sdk.json" -o .horizon/sdk/sdk.json
-          curl -fsSL "https://dl.playhorizon.dev/sdk-${{ env.HORIZON_SDK_COMMIT }}/surface.json" -o .horizon/sdk/surface.json
-          rm -f /tmp/api-source.tar.xz
+          TAG="sdk-${HORIZON_SDK_COMMIT}"
+          mkdir -p "${HORIZON_SDK_BASE}/${TAG}"
+          for f in SHA256SUMS SHA256SUMS.sig sdk.json surface.json api-source.tar.xz; do
+            curl -fsSL "https://dl.playhorizon.dev/${TAG}/${f}" -o "${HORIZON_SDK_BASE}/${TAG}/${f}"
+          done
 
       - name: Regenerate item assets
         run: python3 scripts/gen_assets.py
 
-      - name: Run Rust unit tests
-        run: cargo test
-
-      - name: Build WebAssembly .hmod package
+      - name: Build WebAssembly .hmod package (verifies signed SDK)
         run: |
           cargo horizon-mod build --wasm
           cargo horizon-mod check target/horizon-mod/poke_beasts.hmod
+
+      - name: Run Rust unit tests
+        run: cargo test
 
       - name: Upload poke_beasts.hmod artifact
         uses: actions/upload-artifact@v4
