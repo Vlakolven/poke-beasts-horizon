@@ -1575,7 +1575,8 @@ pub fn deploy_or_recall(host: &mut dyn ServerHost, player: PlayerRef, slot: usiz
     let p_pos = p_ent.position(host).unwrap_or([0.0; 3]);
     let rot = p_ent.rotation(host).unwrap_or([0.0; 2]);
     let dir = look_direction(rot[0], 0.0);
-    let spawn_pos = [p_pos[0] + dir[0] * 2.2, p_pos[1] + 0.25, p_pos[2] + dir[2] * 2.2];
+    let tall = is_tall_species(&beast.kind);
+    let spawn_pos = find_safe_deploy_pos(host, level, p_pos, dir, tall);
 
     if !host.entity_type_exists(&beast.kind) {
         let _ = player.action_bar(host, Text::literal("§cEspecie no disponible en este mundo."));
@@ -2031,7 +2032,7 @@ fn handle_mount_input(host: &mut dyn ServerHost, player: PlayerRef, flags: u8, y
         return;
     };
 
-    let (mount_kind, nat_spd) = {
+    let (mount_kind, nat_spd, beast_kind) = {
         let st = state().lock().unwrap();
         let Some(a) = st.active.get(&veh.id()) else { return };
         if a.owner != uuid {
@@ -2040,7 +2041,8 @@ fn handle_mount_input(host: &mut dyn ServerHost, player: PlayerRef, flags: u8, y
         let b = st.parties.get(&uuid).and_then(|p| p.get(a.slot));
         (
             b.map_or(MountKind::Ground, BeastEntry::mount_kind),
-            b.map_or(1.0, |x| x.nature.speed_mult()),
+            b.map_or(1.0, |x| x.nature.speed_mult() * x.trait_kind.speed_mult()),
+            b.map_or_else(String::new, |x| x.kind.clone()),
         )
     };
 
@@ -2052,15 +2054,17 @@ fn handle_mount_input(host: &mut dyn ServerHost, player: PlayerRef, flags: u8, y
     let _ = veh.set_rotation(host, yaw, clamped_pitch);
     let _ = veh.set_head_yaw(host, yaw);
 
+    let cur_vel = veh.velocity(host).unwrap_or([0.0; 3]);
+    let in_water = veh.is_in_water(host).unwrap_or(false);
+    let on_ground = veh.on_ground(host).unwrap_or(false);
+
+    // Calibrated thematic mount speeds (capped <= 0.50 blocks/tick so mounts NEVER tunnel into walls!)
     let buffs = compute_trainer_buffs(host, player);
-    let sprint_mult = if (flags & MFLAG_SPRINT) != 0 { 1.45 } else { 1.0 };
-    let base_spd = match mount_kind {
-        MountKind::Flying => 0.85,
-        MountKind::FastGround => 0.78,
-        MountKind::Aquatic => 0.74,
-        MountKind::Ground => 0.64,
-    };
-    let spd = f64::from(base_spd * buffs.speed_mult * nat_spd * sprint_mult);
+    let sprint_mult = if (flags & MFLAG_SPRINT) != 0 { 1.32 } else { 1.0 };
+    let base_spd = mount_base_speed(&beast_kind, mount_kind, in_water);
+    let buff_spd = (1.0 + (f64::from(buffs.speed_mult) - 1.0) * 0.35).clamp(1.0, 1.15);
+    let nat_clamped = f64::from(nat_spd).clamp(0.95, 1.15);
+    let spd = (base_spd * buff_spd * nat_clamped * sprint_mult).clamp(0.14, 0.50);
 
     let yaw_rad = f64::from(yaw).to_radians();
     let fwd_x = -yaw_rad.sin();
@@ -2079,12 +2083,12 @@ fn handle_mount_input(host: &mut dyn ServerHost, player: PlayerRef, flags: u8, y
         mz -= fwd_z * 0.65;
     }
     if (flags & MFLAG_LEFT) != 0 {
-        mx -= right_x * 0.75;
-        mz -= right_z * 0.75;
+        mx -= right_x * 0.72;
+        mz -= right_z * 0.72;
     }
     if (flags & MFLAG_RIGHT) != 0 {
-        mx += right_x * 0.75;
-        mz += right_z * 0.75;
+        mx += right_x * 0.72;
+        mz += right_z * 0.72;
     }
     let len = (mx * mx + mz * mz).sqrt();
     if len > 0.01 {
@@ -2095,38 +2099,72 @@ fn handle_mount_input(host: &mut dyn ServerHost, player: PlayerRef, flags: u8, y
         mz = 0.0;
     }
 
-    let cur_vel = veh.velocity(host).unwrap_or([0.0; 3]);
-    let in_water = veh.is_in_water(host).unwrap_or(false);
-    let on_ground = veh.on_ground(host).unwrap_or(false);
-
-    // Smooth 1-block auto-step on ground so riding up hills never gets stuck!
+    // Per-axis solid wall / ceiling / floor collision clamp so mounts + riders NEVER clip into walls!
     let mut auto_step = false;
-    if len > 0.01
-        && on_ground
-        && mount_kind != MountKind::Flying
-        && let Some(vp) = veh.position(host)
+    let tall = is_tall_species(&beast_kind);
+    let head_layers: i32 = if tall { 3 } else { 2 };
+    let mut ceiling_blocked = false;
+    let mut floor_blocked = false;
+    if let Some(vp) = veh.position(host)
         && let Some(vlvl) = veh.level(host)
     {
-        let nx = (vp[0] + (mx / spd) * 1.15).floor() as i32;
-        let ny = vp[1].floor() as i32;
-        let nz = (vp[2] + (mz / spd) * 1.15).floor() as i32;
-        let front = vlvl.block_state(host, [nx, ny, nz]).map(|s| s.block().id(host));
-        let above = vlvl.block_state(host, [nx, ny + 1, nz]).map(|s| s.block().id(host));
-        let front_solid = !matches!(front.as_deref(), None | Some("minecraft:air" | "minecraft:cave_air" | "minecraft:water" | "minecraft:short_grass" | "minecraft:tall_grass" | "minecraft:snow"));
-        let above_open = matches!(above.as_deref(), Some("minecraft:air" | "minecraft:cave_air" | "minecraft:short_grass" | "minecraft:snow"));
-        if front_solid && above_open {
-            auto_step = true;
+        let by = vp[1].floor() as i32;
+        let bz_cur = vp[2].floor() as i32;
+        let bx_cur = vp[0].floor() as i32;
+
+        // Check X movement against walls & rider headroom
+        if mx.abs() > 0.001 {
+            let probe_x = (vp[0] + mx.signum() * (0.68 + mx.abs())).floor() as i32;
+            let foot_solid = is_solid_collision_block(host, vlvl, [probe_x, by, bz_cur]);
+            let upper_blocked = (1..=head_layers)
+                .any(|dy| is_solid_collision_block(host, vlvl, [probe_x, by + dy, bz_cur]));
+            let step_open = !is_solid_collision_block(host, vlvl, [probe_x, by + 1, bz_cur])
+                && !is_solid_collision_block(host, vlvl, [probe_x, by + 2, bz_cur]);
+            if upper_blocked || (foot_solid && (!on_ground || mount_kind == MountKind::Flying || !step_open)) {
+                mx = 0.0;
+            } else if foot_solid && on_ground && step_open {
+                auto_step = true;
+            }
         }
+
+        // Check Z movement against walls & rider headroom
+        if mz.abs() > 0.001 {
+            let probe_z = (vp[2] + mz.signum() * (0.68 + mz.abs())).floor() as i32;
+            let foot_solid = is_solid_collision_block(host, vlvl, [bx_cur, by, probe_z]);
+            let upper_blocked = (1..=head_layers)
+                .any(|dy| is_solid_collision_block(host, vlvl, [bx_cur, by + dy, probe_z]));
+            let step_open = !is_solid_collision_block(host, vlvl, [bx_cur, by + 1, probe_z])
+                && !is_solid_collision_block(host, vlvl, [bx_cur, by + 2, probe_z]);
+            if upper_blocked || (foot_solid && (!on_ground || mount_kind == MountKind::Flying || !step_open)) {
+                mz = 0.0;
+            } else if foot_solid && on_ground && step_open {
+                auto_step = true;
+            }
+        }
+
+        // Check diagonal corner when moving diagonally
+        if mx.abs() > 0.001 && mz.abs() > 0.001 {
+            let px = (vp[0] + mx.signum() * (0.68 + mx.abs())).floor() as i32;
+            let pz = (vp[2] + mz.signum() * (0.68 + mz.abs())).floor() as i32;
+            if is_solid_collision_block(host, vlvl, [px, by + 1, pz])
+                || is_solid_collision_block(host, vlvl, [px, by + 2, pz])
+            {
+                mx *= 0.25;
+                mz *= 0.25;
+            }
+        }
+
+        ceiling_blocked = is_solid_collision_block(host, vlvl, [bx_cur, by + head_layers, bz_cur]);
+        floor_blocked = is_solid_collision_block(host, vlvl, [bx_cur, (vp[1] - 0.28).floor() as i32, bz_cur]);
     }
 
-    let vy = match mount_kind {
+    let mut vy = match mount_kind {
         MountKind::Flying => {
             let _ = veh.set_no_gravity(host, true);
             if (flags & MFLAG_JUMP) != 0 {
-                0.56 * f64::from(buffs.speed_mult)
+                0.36
             } else if len > 0.01 {
-                // Smooth 3D flight following look pitch (look up = soar, look down = dive, no Shift needed!)
-                (-f64::from(pitch).to_radians().sin() * spd * 0.90).clamp(-0.56, 0.56)
+                (-f64::from(pitch).to_radians().sin() * spd * 0.85).clamp(-0.34, 0.36)
             } else {
                 0.0
             }
@@ -2134,9 +2172,9 @@ fn handle_mount_input(host: &mut dyn ServerHost, player: PlayerRef, flags: u8, y
         MountKind::Aquatic if in_water => {
             let _ = veh.set_no_gravity(host, false);
             if (flags & MFLAG_JUMP) != 0 {
-                0.42
+                0.30
             } else if len > 0.01 {
-                (-f64::from(pitch).to_radians().sin() * spd * 0.85).clamp(-0.42, 0.42)
+                (-f64::from(pitch).to_radians().sin() * spd * 0.80).clamp(-0.30, 0.30)
             } else {
                 0.02
             }
@@ -2144,16 +2182,22 @@ fn handle_mount_input(host: &mut dyn ServerHost, player: PlayerRef, flags: u8, y
         _ => {
             let _ = veh.set_no_gravity(host, false);
             if (flags & MFLAG_JUMP) != 0 && (on_ground || in_water) {
-                0.62
+                0.52
             } else if auto_step {
-                0.48
+                0.44
             } else if on_ground {
                 cur_vel[1].min(0.0)
             } else {
-                (cur_vel[1] - 0.08).max(-1.6)
+                (cur_vel[1] - 0.08).max(-1.4)
             }
         }
     };
+    if ceiling_blocked && vy > 0.0 {
+        vy = 0.0;
+    }
+    if mount_kind == MountKind::Flying && floor_blocked && vy < 0.0 {
+        vy = 0.0;
+    }
 
     let _ = veh.set_velocity(host, [mx, vy, mz]);
 }
@@ -3826,7 +3870,8 @@ pub fn on_level_tick_post(host: &mut dyn ServerHost, level: LevelRef) {
             if let Some(op) = owner_ent.position(host) {
                 let d2 = dist_sq(b_pos, op);
                 if d2 > 625.0 {
-                    let _ = act.entity.teleport_to(host, [op[0] + 1.8, op[1] + 0.3, op[2] + 1.8], None);
+                    let safe = find_safe_deploy_pos(host, b_lvl, op, [1.0, 0.0, 0.0], is_tall_species(&beast.kind));
+                    let _ = act.entity.teleport_to(host, safe, None);
                 } else if d2 > 11.0 {
                     let follow_spd = 0.31 * f64::from(buffs.speed_mult * beast.trait_kind.speed_mult());
                     steer_companion_toward(host, act.entity, b_lvl, b_pos, op, follow_spd, beast.mount_kind());
@@ -4961,4 +5006,148 @@ fn handle_toggle_saddle(host: &mut dyn ServerHost, player: PlayerRef, slot: usiz
         );
         sync_player(host, player);
     }
+}
+
+// =========================================================================
+// v3.4.2: Calibrated Thematic Mount Speeds & Safe Collision / Spawn Guards
+// =========================================================================
+
+pub fn mount_base_speed(kind: &str, mount_kind: MountKind, in_water: bool) -> f64 {
+    match kind {
+        "poke_beasts:elephant"
+        | "poke_beasts:rhino"
+        | "poke_beasts:capybara"
+        | "poke_beasts:frost_golem"
+        | "minecraft:turtle"
+        | "minecraft:iron_golem"
+        | "minecraft:sniffer" => 0.22,
+        "poke_beasts:tiger"
+        | "poke_beasts:arctic_fox"
+        | "poke_beasts:giraffe"
+        | "minecraft:horse"
+        | "minecraft:ocelot"
+        | "minecraft:fox" => 0.34,
+        "poke_beasts:crystal_dragon"
+        | "poke_beasts:phoenix"
+        | "poke_beasts:storm_griffin"
+        | "poke_beasts:magma_drake"
+        | "poke_beasts:eagle" => 0.38,
+        _ => match mount_kind {
+            MountKind::Flying => 0.36,
+            MountKind::FastGround => 0.33,
+            MountKind::Aquatic => if in_water { 0.34 } else { 0.19 },
+            MountKind::Ground => 0.27,
+        },
+    }
+}
+
+fn is_tall_species(kind: &str) -> bool {
+    matches!(
+        kind,
+        "poke_beasts:giraffe"
+            | "poke_beasts:elephant"
+            | "poke_beasts:gorilla"
+            | "poke_beasts:frost_golem"
+            | "poke_beasts:shadow_stalker"
+            | "poke_beasts:crystal_dragon"
+            | "minecraft:enderman"
+            | "minecraft:iron_golem"
+            | "minecraft:warden"
+    )
+}
+
+pub fn is_passable_non_solid(id: &str) -> bool {
+    matches!(
+        id,
+        "minecraft:air"
+            | "minecraft:cave_air"
+            | "minecraft:void_air"
+            | "minecraft:short_grass"
+            | "minecraft:tall_grass"
+            | "minecraft:fern"
+            | "minecraft:large_fern"
+            | "minecraft:snow"
+            | "minecraft:dandelion"
+            | "minecraft:poppy"
+            | "minecraft:blue_orchid"
+            | "minecraft:allium"
+            | "minecraft:azure_bluet"
+            | "minecraft:oxeye_daisy"
+            | "minecraft:cornflower"
+            | "minecraft:lily_of_the_valley"
+            | "minecraft:torch"
+            | "minecraft:wall_torch"
+            | "minecraft:soul_torch"
+            | "minecraft:redstone_torch"
+            | "minecraft:dead_bush"
+            | "minecraft:sugar_cane"
+            | "minecraft:vine"
+            | "minecraft:wheat"
+            | "minecraft:carrots"
+            | "minecraft:potatoes"
+            | "minecraft:beetroots"
+    ) || id.ends_with("_tulip")
+        || id.ends_with("_carpet")
+        || id.ends_with("_button")
+        || id.ends_with("_pressure_plate")
+}
+
+fn is_solid_collision_block(host: &dyn ServerHost, level: LevelRef, pos: [i32; 3]) -> bool {
+    let Some(st) = level.block_state(host, pos) else {
+        return false;
+    };
+    let id = st.block().id(host);
+    !is_passable_non_solid(&id) && id != "minecraft:water"
+}
+
+fn is_valid_floor_block(host: &dyn ServerHost, level: LevelRef, pos: [i32; 3]) -> bool {
+    let Some(st) = level.block_state(host, pos) else {
+        return false;
+    };
+    let id = st.block().id(host);
+    !is_passable_non_solid(&id) && id != "minecraft:lava" && id != "minecraft:fire"
+}
+
+fn find_safe_deploy_pos(
+    host: &dyn ServerHost,
+    level: LevelRef,
+    p_pos: [f64; 3],
+    dir: [f64; 3],
+    tall: bool,
+) -> [f64; 3] {
+    let right = [-dir[2], 0.0, dir[0]];
+    let candidates: [[f64; 2]; 8] = [
+        [p_pos[0] + dir[0] * 2.0, p_pos[2] + dir[2] * 2.0],
+        [p_pos[0] + dir[0] * 1.4, p_pos[2] + dir[2] * 1.4],
+        [p_pos[0] + right[0] * 1.6, p_pos[2] + right[2] * 1.6],
+        [p_pos[0] - right[0] * 1.6, p_pos[2] - right[2] * 1.6],
+        [p_pos[0] + dir[0] * 0.9, p_pos[2] + dir[2] * 0.9],
+        [p_pos[0] - dir[0] * 1.5, p_pos[2] - dir[2] * 1.5],
+        [p_pos[0] + right[0] * 1.0, p_pos[2] + right[2] * 1.0],
+        [p_pos[0], p_pos[2]],
+    ];
+    let base_y = p_pos[1].floor() as i32;
+    let clearance = if tall { 3 } else { 2 };
+
+    for [cx, cz] in candidates {
+        let bx = cx.floor() as i32;
+        let bz = cz.floor() as i32;
+        // Scan at same level, up +1/+2, or at most -1 below player (NEVER deep under surfaces!)
+        for dy in [0, 1, 2, -1] {
+            let y = base_y + dy;
+            if !is_valid_floor_block(host, level, [bx, y - 1, bz]) {
+                continue;
+            }
+            let clear = (0..clearance).all(|h| {
+                level
+                    .block_state(host, [bx, y + h, bz])
+                    .is_some_and(|s| is_passable_non_solid(&s.block().id(host)))
+            });
+            if clear {
+                return [f64::from(bx) + 0.5, f64::from(y) + 0.05, f64::from(bz) + 0.5];
+            }
+        }
+    }
+    // Guaranteed fallback: exact player feet (never inside a wall or under a floor!)
+    [p_pos[0], p_pos[1] + 0.05, p_pos[2]]
 }

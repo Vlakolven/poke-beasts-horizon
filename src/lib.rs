@@ -15,15 +15,16 @@ pub mod ui;
 use std::sync::Arc;
 
 use mod_api::{
-    AttackEntityEvent, CameraPoseEvent, ClientHost, ClientTickPostEvent, CustomSpawnerTickEvent,
-    EntityInteractEvent, Flow, Hand, HearsProjectileImpactsEvent, Hooks, Host, HostSide,
-    IPayloadContext, IPayloadHandler, InteractionResult, KeyConflictContext, KeyRegistration,
-    LevelDimension, LevelTickPostEvent, LivingDeathEvent, ModifyCustomSpawnersEvent, PayloadBytes,
-    PayloadHandleError, PayloadId, PlayerLoggedInEvent, PlayerLoggedOutEvent,
-    ProjectileImpactEvent, ProjectileLaunchEvent, RegisterEntityRenderersEvent, Registrar,
-    RegistrationContext, RenderGuiPostEvent, RightClickBlockEvent, RightClickItemEvent,
-    ScreenCharTypedPreEvent, ScreenKeyPressedPreEvent, ScreenMouseButtonPressedPreEvent,
-    ScreenRenderPostEvent, ServerHost, SpawnerKey,
+    AttackEntityEvent, CameraPoseEvent, ClientHost, ClientTickPostEvent, ComputeFovEvent,
+    CustomSpawnerTickEvent, EntityInteractEvent, Flow, Hand, HearsProjectileImpactsEvent, Hooks,
+    Host, HostSide, IPayloadContext, IPayloadHandler, InteractionResult, KeyConflictContext,
+    KeyRegistration, LevelDimension, LevelTickPostEvent, LivingDeathEvent,
+    ModifyCustomSpawnersEvent, PayloadBytes, PayloadHandleError, PayloadId, PlayerLoggedInEvent,
+    PlayerLoggedOutEvent, ProjectileImpactEvent, ProjectileLaunchEvent,
+    RegisterEntityRenderersEvent, Registrar, RegistrationContext, RenderGuiPostEvent,
+    RenderHandEvent, RightClickBlockEvent, RightClickItemEvent, ScreenCharTypedPreEvent,
+    ScreenKeyPressedPreEvent, ScreenMouseButtonPressedPreEvent, ScreenRenderPostEvent, ServerHost,
+    SpawnerKey,
 };
 
 use crate::net::{OP_REQUEST_SYNC, PAYLOAD_C2S, PAYLOAD_S2C};
@@ -331,6 +332,18 @@ impl Hooks for PokeBeastsMod {
 
     fn camera_pose(&self, host: &dyn ClientHost, event: &mut CameraPoseEvent<'_>) {
         ui::on_camera_pose(host, event);
+    }
+
+    fn compute_fov(&self, _host: &dyn ClientHost, event: &mut ComputeFovEvent) {
+        ui::on_compute_fov(event);
+    }
+
+    fn render_hand(&self, _host: &dyn ClientHost, _event: &mut RenderHandEvent<'_, '_>) -> Flow {
+        if ui::is_cinematic_active() {
+            Flow::Cancel
+        } else {
+            Flow::Continue
+        }
     }
 
     fn render_gui_post(&self, host: &dyn ClientHost, event: &mut RenderGuiPostEvent<'_>) {
@@ -649,5 +662,34 @@ mod tests {
             }],
         };
         assert_eq!(decode_world_map(&encode_world_map(&map)).unwrap(), map);
+    }
+
+    #[test]
+    fn v342_mount_speeds_calibrated_and_passable_blocks() {
+        use crate::server::{is_passable_non_solid, mount_base_speed};
+        use crate::species::MountKind;
+
+        let elephant = mount_base_speed("poke_beasts:elephant", MountKind::Ground, false);
+        let bear = mount_base_speed("poke_beasts:bear", MountKind::Ground, false);
+        let tiger = mount_base_speed("poke_beasts:tiger", MountKind::FastGround, false);
+        let dragon = mount_base_speed("poke_beasts:crystal_dragon", MountKind::Flying, false);
+        let shark_land = mount_base_speed("poke_beasts:shark", MountKind::Aquatic, false);
+        let shark_water = mount_base_speed("poke_beasts:shark", MountKind::Aquatic, true);
+
+        // Reasonable non-wall-clipping bounds & thematic hierarchy
+        for v in [elephant, bear, tiger, dragon, shark_land, shark_water] {
+            assert!((0.16..=0.40).contains(&v), "speed {v} out of safe bounds");
+        }
+        assert!(elephant < bear);
+        assert!(bear < tiger);
+        assert!(tiger < dragon);
+        assert!(shark_land < shark_water);
+
+        // Passable vs solid blocks for safe deploy & camera pullback
+        assert!(is_passable_non_solid("minecraft:air"));
+        assert!(is_passable_non_solid("minecraft:short_grass"));
+        assert!(!is_passable_non_solid("minecraft:stone"));
+        assert!(!is_passable_non_solid("minecraft:oak_fence"));
+        assert!(!is_passable_non_solid("minecraft:chest"));
     }
 }

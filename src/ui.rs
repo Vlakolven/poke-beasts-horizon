@@ -8,8 +8,9 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use mod_api::{
-    CameraPoseEvent, ClientHost, ConfigPath, Corner, CrosshairTarget, DrawContext, GuiEntity,
-    GuiEntityLook, GuiEntityView, ItemKey, PayloadBytes, PayloadId, SoundPlay,
+    CameraPoseEvent, CameraType, ClientHost, ComputeFovEvent, ConfigPath, Corner, CrosshairTarget,
+    DrawContext, EntityRef, GuiEntity, GuiEntityLook, GuiEntityView, ItemKey, PayloadBytes,
+    PayloadId, SoundPlay,
 };
 
 use crate::model::{BeastEntry, BeastOrder, TrainerBuffs, EVOLUTION_LEVEL, MAX_PARTY, MAX_PC};
@@ -27,7 +28,7 @@ use crate::net::{
     S2C_OPEN_HEAL_MACHINE, S2C_OPEN_SHOP, S2C_SOUND_HINT, S2C_SYNC_FULL, S2C_TOAST, S2C_VS_BANNER,
     S2C_WORLD_MAP,
 };
-use crate::server::{build_variant_nbt, ModKeys, KEYS, SHOP_OFFERS};
+use crate::server::{build_variant_nbt, is_passable_non_solid, ModKeys, KEYS, SHOP_OFFERS};
 use crate::species::{find_species, MountKind, StatusKind, SPECIES};
 
 /// Lock-free active UI skin (0=Cyber Neon, 1=Hyrule RPG, 2=PokéLab Tech, 3=Sakura Zen) & scale %.
@@ -209,6 +210,7 @@ pub struct ClientState {
     pub capture_cin: Option<CaptureCinematicPacket>,
     pub capture_ticks_left: u16,
     pub capture_ticks_total: u16,
+    pub prev_camera_type: Option<CameraType>,
 
     pub vs_banner: Option<VsBannerPacket>,
     pub vs_ticks_left: u16,
@@ -270,6 +272,7 @@ impl Default for ClientState {
             capture_cin: None,
             capture_ticks_left: 0,
             capture_ticks_total: 40,
+            prev_camera_type: None,
             vs_banner: None,
             vs_ticks_left: 0,
             tick: 0,
@@ -447,6 +450,7 @@ pub fn on_client_tick(host: &mut dyn ClientHost) {
     let mut close_now = false;
     let mut need_load_prefs = false;
     let mut save_prefs_snap: Option<(u8, u8, Vec<MapMarker>)> = None;
+    let mut cin_cam_switch: Option<CameraType> = None;
     let riding;
 
     {
@@ -509,6 +513,15 @@ pub fn on_client_tick(host: &mut dyn ClientHost) {
                 cs.capture_cin = None;
             }
         }
+        // Detach from FirstPerson during cinematics so the player's 3D character is visible on screen, then restore!
+        let cin_active = (cs.cinematic.is_some() && cs.cinematic_ticks_left > 0)
+            || (cs.capture_cin.as_ref().is_some_and(|c| c.stage == 0) && cs.capture_ticks_left > 0);
+        if cin_active && cs.prev_camera_type.is_none() {
+            cs.prev_camera_type = Some(host.camera_type());
+            cin_cam_switch = Some(CameraType::ThirdPersonFront);
+        } else if !cin_active && let Some(prev) = cs.prev_camera_type.take() {
+            cin_cam_switch = Some(prev);
+        }
         if cs.vs_ticks_left > 0 {
             cs.vs_ticks_left -= 1;
             if cs.vs_ticks_left == 0 {
@@ -558,6 +571,10 @@ pub fn on_client_tick(host: &mut dyn ClientHost) {
         send_list.append(&mut cs.queued_c2s);
         sounds_to_play.append(&mut cs.queued_sounds);
         riding = cs.riding_slot.is_some();
+    }
+
+    if let Some(ct) = cin_cam_switch {
+        host.set_camera_type(ct);
     }
 
     for (sid, vol, pitch) in sounds_to_play {
@@ -673,41 +690,179 @@ fn is_vanilla_down(host: &dyn ClientHost, name: &str) -> bool {
         .is_some_and(|m| m.down)
 }
 
-// === 3D Cinematic Camera (`Hooks::camera_pose`) ===
+// === 3D Detached Multi-Shot Cinematic Camera (`Hooks::camera_pose` + `compute_fov` + `render_hand`) ===
+pub fn is_cinematic_active() -> bool {
+    let Ok(cs) = state().try_lock() else {
+        return false;
+    };
+    (cs.cinematic.is_some() && cs.cinematic_ticks_left > 0)
+        || (cs.capture_cin.as_ref().is_some_and(|c| c.stage == 0) && cs.capture_ticks_left > 0)
+}
+
+pub fn on_compute_fov(event: &mut ComputeFovEvent) {
+    let Ok(cs) = state().try_lock() else {
+        return;
+    };
+    if cs.cinematic.is_some() && cs.cinematic_ticks_left > 0 && cs.cinematic_total > 0 {
+        let progress =
+            1.0 - (f32::from(cs.cinematic_ticks_left) - event.partial).max(0.0) / f32::from(cs.cinematic_total);
+        // Tight telephoto close-up FOV for individual character & PokeBeast cuts, wider for finale two-shot.
+        event.degrees = if progress < 0.68 { 47.0 } else { 62.0 };
+        return;
+    }
+    if let Some(ref cap) = cs.capture_cin
+        && cap.stage == 0
+        && cs.capture_ticks_left > 0
+        && cs.capture_ticks_total > 0
+    {
+        let p_in = 1.0
+            - (f32::from(cs.capture_ticks_left) - event.partial).max(0.0)
+                / f32::from(cs.capture_ticks_total);
+        let overall = ((f32::from(cap.shakes.saturating_sub(1)) + p_in) / 3.0).clamp(0.0, 1.0);
+        event.degrees = if overall < 0.34 { 48.0 } else { 45.0 };
+    }
+}
+
 pub fn on_camera_pose(host: &dyn ClientHost, event: &mut CameraPoseEvent<'_>) {
-    let (nf_left, nf_total, nf_scared, cap_opt, cap_left, cap_total) = {
+    let (nf_opt, nf_left, nf_total, cap_opt, cap_left, cap_total, own_beast_ids) = {
         let cs = state().lock().unwrap();
+        let own_ids: Vec<u32> = cs
+            .nearby_bars
+            .iter()
+            .filter(|b| b.relation == BarRelation::OwnBeast)
+            .map(|b| b.entity_id)
+            .collect();
         (
+            cs.cinematic.clone(),
             cs.cinematic_ticks_left,
             cs.cinematic_total,
-            cs.cinematic.as_ref().is_some_and(|c| c.scared_mode),
             cs.capture_cin.clone(),
             cs.capture_ticks_left,
             cs.capture_ticks_total,
+            own_ids,
         )
     };
 
-    if nf_left > 0 && nf_total > 0 {
-        let progress = 1.0 - (f32::from(nf_left) - event.partial).max(0.0) / f32::from(nf_total);
+    if let Some(nf) = nf_opt
+        && nf_left > 0
+        && nf_total > 0
+    {
+        // Keep ThirdPersonFront active so the player's own 3D character body is visible in frame!
+        if host.camera_type() == CameraType::FirstPerson {
+            host.set_camera_type(CameraType::ThirdPersonFront);
+        }
+        let progress = (1.0 - (f32::from(nf_left) - event.partial).max(0.0) / f32::from(nf_total))
+            .clamp(0.0, 1.0);
         let Some(anchor_ent) = host.camera_entity() else { return };
         let Some(center) = anchor_ent.position(host) else { return };
+        let player_yaw = anchor_ent.rotation(host).map_or(0.0, |r| r[0]);
+        let player_eye = anchor_ent.eye_height(host).unwrap_or(1.62);
+        let p_fwd_ang = f64::from(player_yaw).to_radians();
 
-        if nf_scared {
-            let angle = (progress * std::f32::consts::PI * 0.85 - 0.5) as f64;
-            let radius = 4.2 - f64::from(progress) * 0.6;
-            let tremor_x = (progress * 42.0).sin() as f64 * 0.08;
-            let tremor_y = (progress * 58.0).cos() as f64 * 0.06;
-            let cam_x = center[0] + angle.cos() * radius + tremor_x;
-            let cam_y = center[1] + 1.85 + tremor_y;
-            let cam_z = center[2] + angle.sin() * radius;
-            aim_camera_at(event, [cam_x, cam_y, cam_z], [center[0], center[1] + 1.15, center[2]]);
+        // Locate the player's deployed PokeBeast for its dedicated close-up cut & two-shot!
+        let mut beast_info: Option<([f64; 3], f32, f64)> = None;
+        let mut best_d2 = 576.0_f64;
+        for eid in own_beast_ids {
+            if let Some(ent) = host.entity(eid)
+                && let Some(pos) = ent.position(host)
+            {
+                let d2 = (pos[0] - center[0]).powi(2) + (pos[2] - center[2]).powi(2);
+                if d2 < best_d2 {
+                    best_d2 = d2;
+                    let byaw = ent.rotation(host).map_or(player_yaw, |r| r[0]);
+                    let beye = ent.eye_height(host).unwrap_or(1.2);
+                    beast_info = Some((pos, byaw, beye));
+                }
+            }
+        }
+        if beast_info.is_none() {
+            for p in &nf.players {
+                if p.stance == 0
+                    && !p.lead_kind.is_empty()
+                    && let Some(ent) = host.entity(p.entity_id)
+                    && let Some(pos) = ent.position(host)
+                {
+                    let d2 = (pos[0] - center[0]).powi(2) + (pos[2] - center[2]).powi(2);
+                    if d2 < best_d2 {
+                        best_d2 = d2;
+                        let byaw = ent.rotation(host).map_or(player_yaw, |r| r[0]);
+                        let beye = ent.eye_height(host).unwrap_or(1.2);
+                        beast_info = Some((pos, byaw, beye));
+                    }
+                }
+            }
+        }
+
+        if progress < 0.34 {
+            // CUT 1: Individual 3/4 portrait close-up pushing in on the player character!
+            let t = f64::from((progress / 0.34).clamp(0.0, 1.0));
+            let ang = p_fwd_ang + 0.42 - t * 0.28;
+            let dist = 2.35 - t * 0.60;
+            let trem = if nf.scared_mode {
+                (progress * 48.0).sin() as f64 * 0.04
+            } else {
+                0.0
+            };
+            let target = [center[0], center[1] + player_eye - 0.16, center[2]];
+            let desired = [
+                center[0] - ang.sin() * dist + trem,
+                center[1] + player_eye - 0.04 + trem * 0.5,
+                center[2] + ang.cos() * dist,
+            ];
+            let cam = safe_cam_pos(host, anchor_ent, target, desired);
+            aim_camera_at(event, cam, target);
+        } else if progress < 0.68 {
+            // CUT 2: Individual dramatic close-up on their PokeBeast (or defensive stance if solo/scared)!
+            let t = f64::from(((progress - 0.34) / 0.34).clamp(0.0, 1.0));
+            if let Some((bpos, byaw, beye)) = beast_info
+                && !nf.scared_mode
+            {
+                let b_ang = f64::from(byaw).to_radians() - 0.36 + t * 0.56;
+                let dist = 2.45 - t * 0.58;
+                let aim_y = bpos[1] + (beye * 0.86).clamp(0.55, 2.20);
+                let target = [bpos[0], aim_y, bpos[2]];
+                let desired = [
+                    bpos[0] - b_ang.sin() * dist,
+                    aim_y + 0.24 - t * 0.12,
+                    bpos[2] + b_ang.cos() * dist,
+                ];
+                let cam = safe_cam_pos(host, anchor_ent, target, desired);
+                aim_camera_at(event, cam, target);
+            } else {
+                let ang = p_fwd_ang - 0.72 - t * 0.28;
+                let dist = 2.10 - t * 0.48;
+                let trem_x = (progress * 52.0).sin() as f64 * 0.05;
+                let trem_y = (progress * 64.0).cos() as f64 * 0.04;
+                let target = [center[0], center[1] + 1.24, center[2]];
+                let desired = [
+                    center[0] - ang.sin() * dist + trem_x,
+                    center[1] + 1.38 + trem_y,
+                    center[2] + ang.cos() * dist,
+                ];
+                let cam = safe_cam_pos(host, anchor_ent, target, desired);
+                aim_camera_at(event, cam, target);
+            }
         } else {
-            let angle = (progress * std::f32::consts::PI * 1.18 - 0.65) as f64;
-            let radius = 5.4 - f64::from(progress) * 1.1;
-            let cam_x = center[0] + angle.cos() * radius;
-            let cam_y = center[1] + 2.15 + (progress * std::f32::consts::PI).sin() as f64 * 0.45;
-            let cam_z = center[2] + angle.sin() * radius;
-            aim_camera_at(event, [cam_x, cam_y, cam_z], [center[0], center[1] + 1.1, center[2]]);
+            // CUT 3: Heroic wide two-shot framing BOTH trainer and PokeBeast together!
+            let t = f64::from(((progress - 0.68) / 0.32).clamp(0.0, 1.0));
+            let mid = match beast_info {
+                Some((bp, _, _)) if !nf.scared_mode => [
+                    (center[0] + bp[0]) * 0.5,
+                    (center[1] + bp[1]) * 0.5,
+                    (center[2] + bp[2]) * 0.5,
+                ],
+                _ => center,
+            };
+            let ang = p_fwd_ang + 0.65 - t * 1.15;
+            let dist = 4.65 - t * 0.75;
+            let target = [mid[0], mid[1] + 1.15, mid[2]];
+            let desired = [
+                mid[0] - ang.sin() * dist,
+                mid[1] + 2.05 + (t * std::f64::consts::PI).sin() * 0.25,
+                mid[2] + ang.cos() * dist,
+            ];
+            let cam = safe_cam_pos(host, anchor_ent, target, desired);
+            aim_camera_at(event, cam, target);
         }
         return;
     }
@@ -717,25 +872,87 @@ pub fn on_camera_pose(host: &dyn ClientHost, event: &mut CameraPoseEvent<'_>) {
         && cap_left > 0
         && cap_total > 0
     {
+        if host.camera_type() == CameraType::FirstPerson {
+            host.set_camera_type(CameraType::ThirdPersonFront);
+        }
         let p_in_shake = 1.0 - (f32::from(cap_left) - event.partial).max(0.0) / f32::from(cap_total);
         let overall = ((f32::from(cap.shakes.saturating_sub(1)) + p_in_shake) / 3.0).clamp(0.0, 1.0);
         let target = host
             .entity(cap.entity_id)
             .and_then(|e| e.position(host))
             .unwrap_or(cap.pos);
-        let base_ang = if let Some(me) = host.camera_entity().and_then(|e| e.position(host)) {
-            (me[2] - target[2]).atan2(me[0] - target[0])
+        let anchor_ent = host.camera_entity();
+        let me_pos = anchor_ent.and_then(|e| e.position(host));
+
+        if overall < 0.34
+            && let (Some(a_ent), Some(me)) = (anchor_ent, me_pos)
+        {
+            // CUT 1 (Shake 1): Individual close-up on the Trainer watching the Capture Ball!
+            let t = f64::from((overall / 0.34).clamp(0.0, 1.0));
+            let dir_yaw = (-(target[0] - me[0])).atan2(target[2] - me[2]);
+            let ang = dir_yaw + 0.58 - t * 0.22;
+            let dist = 2.25 - t * 0.38;
+            let aim = [me[0], me[1] + 1.42, me[2]];
+            let desired = [
+                me[0] - ang.sin() * dist,
+                me[1] + 1.56,
+                me[2] + ang.cos() * dist,
+            ];
+            let cam = safe_cam_pos(host, a_ent, aim, desired);
+            aim_camera_at(event, cam, aim);
         } else {
-            0.0
-        };
-        let orbit = base_ang + f64::from(overall) * 0.65;
-        let radius = 4.6 - f64::from(overall) * 1.15;
-        let shake_wobble = (p_in_shake * std::f32::consts::TAU * 2.0).sin() as f64 * 0.05;
-        let cam_x = target[0] + orbit.cos() * radius;
-        let cam_y = target[1] + 1.65 + shake_wobble;
-        let cam_z = target[2] + orbit.sin() * radius;
-        aim_camera_at(event, [cam_x, cam_y, cam_z], [target[0], target[1] + 0.9, target[2]]);
+            // CUT 2 (Shakes 2-3): Tight dramatic close-up pushing in on the wild PokeBeast / Ball!
+            let t = f64::from(((overall - 0.34) / 0.66).clamp(0.0, 1.0));
+            let base_ang = me_pos.map_or(0.0, |me| (me[2] - target[2]).atan2(me[0] - target[0]));
+            let orbit = base_ang + 0.25 + t * 0.55;
+            let radius = 3.15 - t * 1.15;
+            let shake_wobble = (p_in_shake * std::f32::consts::TAU * 2.0).sin() as f64 * 0.05;
+            let aim = [target[0], target[1] + 0.88, target[2]];
+            let desired = [
+                target[0] + orbit.cos() * radius,
+                target[1] + 1.42 + shake_wobble,
+                target[2] + orbit.sin() * radius,
+            ];
+            let cam = anchor_ent.map_or(desired, |a_ent| safe_cam_pos(host, a_ent, aim, desired));
+            aim_camera_at(event, cam, aim);
+        }
     }
+}
+
+/// Pulls a detached cinematic camera forward if a solid block sits between `target` and `desired`.
+fn safe_cam_pos(
+    host: &dyn ClientHost,
+    anchor: EntityRef,
+    target: [f64; 3],
+    desired: [f64; 3],
+) -> [f64; 3] {
+    let Some(level) = anchor.level(host) else {
+        return desired;
+    };
+    let steps = 8;
+    let mut last_safe = desired;
+    for i in 1..=steps {
+        let f = (i as f64) / (steps as f64);
+        let p = [
+            target[0] + (desired[0] - target[0]) * f,
+            target[1] + (desired[1] - target[1]) * f,
+            target[2] + (desired[2] - target[2]) * f,
+        ];
+        let bp = [p[0].floor() as i32, p[1].floor() as i32, p[2].floor() as i32];
+        if let Some(st) = level.block_state(host, bp) {
+            let id = st.block().id(host);
+            if !is_passable_non_solid(&id) && id != "minecraft:water" {
+                let back = ((i - 1) as f64 / (steps as f64)).max(0.28);
+                return [
+                    target[0] + (desired[0] - target[0]) * back,
+                    target[1] + (desired[1] - target[1]) * back,
+                    target[2] + (desired[2] - target[2]) * back,
+                ];
+            }
+        }
+        last_safe = p;
+    }
+    last_safe
 }
 
 fn aim_camera_at(event: &mut CameraPoseEvent<'_>, cam: [f64; 3], target: [f64; 3]) {
