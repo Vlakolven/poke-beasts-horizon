@@ -4180,7 +4180,7 @@ fn count_and_take_item(
         if st.item() == key {
             let take = st.count().min(rem);
             let left = st.count() - take;
-            let next = if left > 0 { Some(ItemStack::new(key, left)) } else { None };
+            let next = if left > 0 { ItemStack::new(key, left) } else { None };
             let _ = player.set_inventory_slot(host, *slot, next);
             rem -= take;
         }
