@@ -51,5 +51,7 @@
   "key.poke_beasts.attack_cmd": "Command Attack!",
   "key.poke_beasts.special_ability": "Special Ability",
   "key.poke_beasts.mount_beast": "Mount / Dismount Companion",
-  "key.poke_beasts.quick_swap": "Quick Swap Companion"
+  "key.poke_beasts.quick_swap": "Quick Swap Companion",
+  "key.poke_beasts.world_map": "Global World Map",
+  "key.poke_beasts.dungeons_cam": "Toggle Dungeons Top-Down Camera"
 }

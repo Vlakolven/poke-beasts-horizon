@@ -19,12 +19,12 @@ use mod_api::{
     CustomSpawnerTickEvent, EntityInteractEvent, Flow, Hand, HearsProjectileImpactsEvent, Hooks,
     Host, HostSide, IPayloadContext, IPayloadHandler, InteractionResult, KeyConflictContext,
     KeyRegistration, LevelDimension, LevelTickPostEvent, LivingDeathEvent,
-    ModifyCustomSpawnersEvent, PayloadBytes, PayloadHandleError, PayloadId, PlayerLoggedInEvent,
-    PlayerLoggedOutEvent, ProjectileImpactEvent, ProjectileLaunchEvent,
+    ModifyCustomSpawnersEvent, MovementInputEvent, PayloadBytes, PayloadHandleError, PayloadId,
+    PlayerLoggedInEvent, PlayerLoggedOutEvent, ProjectileImpactEvent, ProjectileLaunchEvent,
     RegisterEntityRenderersEvent, Registrar, RegistrationContext, RenderGuiPostEvent,
     RenderHandEvent, RightClickBlockEvent, RightClickItemEvent, ScreenCharTypedPreEvent,
     ScreenKeyPressedPreEvent, ScreenMouseButtonPressedPreEvent, ScreenRenderPostEvent, ServerHost,
-    SpawnerKey,
+    ShaderParamsEvent, SpawnerKey,
 };
 
 use crate::net::{OP_REQUEST_SYNC, PAYLOAD_C2S, PAYLOAD_S2C};
@@ -38,6 +38,7 @@ pub const KEY_SPECIAL: &str = "special_ability";
 pub const KEY_MOUNT: &str = "mount_beast";
 pub const KEY_SWAP: &str = "quick_swap";
 pub const KEY_MAP: &str = "world_map";
+pub const KEY_DUNGEONS_CAM: &str = "dungeons_cam";
 const SPAWNER_KEY: &str = "poke_beasts:wildlife_spawner";
 
 struct C2sHandler;
@@ -109,6 +110,11 @@ impl Hooks for PokeBeastsMod {
         r.register_key_mapping(
             KeyRegistration::new(KEY_MAP, "key.keyboard.n")
                 .label("key.poke_beasts.world_map")
+                .context(KeyConflictContext::InGame),
+        );
+        r.register_key_mapping(
+            KeyRegistration::new(KEY_DUNGEONS_CAM, "key.keyboard.k")
+                .label("key.poke_beasts.dungeons_cam")
                 .context(KeyConflictContext::InGame),
         );
 
@@ -339,11 +345,19 @@ impl Hooks for PokeBeastsMod {
     }
 
     fn render_hand(&self, _host: &dyn ClientHost, _event: &mut RenderHandEvent<'_, '_>) -> Flow {
-        if ui::is_cinematic_active() {
+        if ui::should_hide_first_person_hand() {
             Flow::Cancel
         } else {
             Flow::Continue
         }
+    }
+
+    fn movement_input(&self, host: &dyn ClientHost, event: &mut MovementInputEvent) {
+        ui::on_movement_input(host, event);
+    }
+
+    fn shader_params(&self, host: &dyn ClientHost, event: &mut ShaderParamsEvent<'_>) {
+        ui::on_shader_params(host, event);
     }
 
     fn render_gui_post(&self, host: &dyn ClientHost, event: &mut RenderGuiPostEvent<'_>) {
@@ -691,5 +705,26 @@ mod tests {
         assert!(!is_passable_non_solid("minecraft:stone"));
         assert!(!is_passable_non_solid("minecraft:oak_fence"));
         assert!(!is_passable_non_solid("minecraft:chest"));
+    }
+
+    #[test]
+    fn v350_dungeons_movement_remapping() {
+        use crate::ui::remap_dungeons_movement;
+
+        // Same yaw -> unchanged
+        let (f0, s0) = remap_dungeons_movement(1.0, 0.0, 45.0, 45.0);
+        assert!((f0 - 1.0).abs() < 1e-5 && s0.abs() < 1e-5);
+
+        // Camera yaw 90 deg (-X), player yaw 0 deg (+Z): W maps to strafe -1 (-X)
+        let (f1, s1) = remap_dungeons_movement(1.0, 0.0, 90.0, 0.0);
+        assert!(f1.abs() < 1e-5 && (s1 + 1.0).abs() < 1e-5);
+
+        // Camera yaw 90 deg (-X), player yaw 0 deg (+Z): A (+1 strafe) maps to forward +1 (+Z)
+        let (f2, s2) = remap_dungeons_movement(0.0, 1.0, 90.0, 0.0);
+        assert!((f2 - 1.0).abs() < 1e-5 && s2.abs() < 1e-5);
+
+        // Opposite yaw (180 deg difference): W maps to -1 forward
+        let (f3, s3) = remap_dungeons_movement(1.0, 0.0, 225.0, 45.0);
+        assert!((f3 + 1.0).abs() < 1e-5 && s3.abs() < 1e-5);
     }
 }

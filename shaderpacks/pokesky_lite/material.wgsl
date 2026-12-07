@@ -13,6 +13,25 @@ override ground_reflect: f32 = 0.45;
 override warm_lights: f32 = 0.55;
 
 fn material(input: MaterialInput) -> Surface {
+    // Preserve vanilla cutout alpha test under `coverage = "pack"`
+    if !input.translucent && input.albedo.a < 0.1 {
+        discard;
+    }
+
+    // Dynamic multi-story roof cutaway driven by PokeBeasts Dungeons Top-Down Camera (`frame.mods[0]`)
+    let world_p = input.position + frame.camera_position;
+    let cut_rad = frame.mods[0].w;
+    if cut_rad > 0.25 {
+        let cut_y = frame.mods[0].y;
+        if world_p.y > cut_y {
+            let d_xz = length(world_p.xz - frame.mods[0].xz);
+            let cone_rad = cut_rad + (world_p.y - cut_y) * 0.45;
+            if d_xz < cone_rad {
+                discard;
+            }
+        }
+    }
+
     let is_foliage = input.material >= 1u && input.material <= 3u;
     if !input.translucent {
         set_surface(input.normal, 0.0, select(0.0, 1.0, is_foliage));
@@ -23,7 +42,6 @@ fn material(input: MaterialInput) -> Surface {
     let light_dir = frame.light_direction / max(length(frame.light_direction), 0.0001);
     let view_dir = -input.position / max(length(input.position), 0.001);
     let cam_dist = length(input.position);
-    let world_p = input.position + frame.camera_position;
     let day_w = daylight();
     let clear = 1.0 - frame.rain * 0.55;
 

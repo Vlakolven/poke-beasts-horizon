@@ -51,5 +51,7 @@
   "key.poke_beasts.attack_cmd": "Ordenar ¡Atacar!",
   "key.poke_beasts.special_ability": "Habilidad Especial",
   "key.poke_beasts.mount_beast": "Montar / Bajar de Compañero",
-  "key.poke_beasts.quick_swap": "Cambiar Compañero Rápido"
+  "key.poke_beasts.quick_swap": "Cambiar Compañero Rápido",
+  "key.poke_beasts.world_map": "Mapa Global de PokeBeasts",
+  "key.poke_beasts.dungeons_cam": "Activar/Desactivar Cámara Cenital (Dungeons)"
 }

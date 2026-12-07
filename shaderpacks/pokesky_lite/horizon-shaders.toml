@@ -1,9 +1,9 @@
 schema = 1
 id = "pokesky_lite"
 name = "PokeSky Lite"
-version = "2.4.0"
+version = "2.5.0"
 api = "0.2"
-description = "Cielo atmosferico con nubes pintadas y Via Lactea, 4 modos de textura (Cel-Shading, Realista PBR con relieve 3D real, Simple Plano y Vanilla), sombras de contacto + 512px opcionales, luces estables y agua realista."
+description = "Cielo atmosferico con nubes pintadas y Via Lactea, 4 modos de textura (Cel-Shading, Realista PBR, Simple Plano, Vanilla), apertura dinamica de techos para Camara Cenital Dungeons, sombras de contacto + 512px opcionales y agua realista."
 authors = ["PokeBeasts"]
 license = "MIT"
 shared = ["common.wgsl"]
@@ -29,11 +29,13 @@ option = "real_shadows"
 file = "material.wgsl"
 files = ["lighting_shadow.wgsl"]
 name = "Zelda Cartoon / Realista, Agua y Reflejos"
+coverage = "pack"
 
 [entity]
 file = "entity.wgsl"
 files = ["lighting_shadow.wgsl"]
 name = "Entidades Cel-Shading / Realista"
+coverage = "pack"
 
 [[post]]
 file = "post/cel_wind.wgsl"

@@ -6,6 +6,20 @@ override hand_light_reflect: f32 = 0.65;
 override warm_lights: f32 = 0.55;
 
 fn entity(input: EntityInput) -> Surface {
+    if input.albedo.a * input.tint.a < 0.01 {
+        discard;
+    }
+
+    // Hide entities on upper floors above the active Dungeons cutaway ceiling plane
+    let cut_rad = frame.mods[0].w;
+    if cut_rad > 0.25 {
+        let wp = input.position + frame.camera_position;
+        let cut_y = frame.mods[0].y;
+        if wp.y > cut_y + 0.35 && length(wp.xz - frame.mods[0].xz) < cut_rad + (wp.y - cut_y) * 0.45 {
+            discard;
+        }
+    }
+
     let is_cel = texture_mode == 0u;
     let is_real = texture_mode == 1u;
 

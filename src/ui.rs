@@ -4,13 +4,13 @@
 //! Nearby Rare/Boss Radar, and 3D Cinematics (Capture, Nightfall Heroic/Scared, Duel VS)!
 
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use mod_api::{
     CameraPoseEvent, CameraType, ClientHost, ComputeFovEvent, ConfigPath, Corner, CrosshairTarget,
-    DrawContext, EntityRef, GuiEntity, GuiEntityLook, GuiEntityView, ItemKey, PayloadBytes,
-    PayloadId, SoundPlay,
+    DrawContext, EntityRef, GuiEntity, GuiEntityLook, GuiEntityView, ItemKey, MovementInputEvent,
+    PayloadBytes, PayloadId, ShaderParamsEvent, SoundPlay,
 };
 
 use crate::model::{BeastEntry, BeastOrder, TrainerBuffs, EVOLUTION_LEVEL, MAX_PARTY, MAX_PC};
@@ -34,6 +34,14 @@ use crate::species::{find_species, MountKind, StatusKind, SPECIES};
 /// Lock-free active UI skin (0=Cyber Neon, 1=Hyrule RPG, 2=PokéLab Tech, 3=Sakura Zen) & scale %.
 static ACTIVE_SKIN: AtomicU8 = AtomicU8::new(0);
 static ACTIVE_SCALE_PCT: AtomicU8 = AtomicU8::new(100);
+/// Lock-free Minecraft Dungeons top-down isometric camera flags.
+static DUNGEONS_CAM_ENABLED: AtomicBool = AtomicBool::new(false);
+static DUNGEONS_CAM_ROTATE: AtomicBool = AtomicBool::new(false);
+static DUNGEONS_CUTAWAY_ENABLED: AtomicBool = AtomicBool::new(true);
+
+const DUNGEONS_FIXED_YAW: f32 = 45.0;
+const DUNGEONS_PITCH_DEG: f32 = 50.0;
+const DUNGEONS_CAM_DIST: f64 = 13.5;
 
 fn ui_scale() -> f32 {
     f32::from(ACTIVE_SCALE_PCT.load(Ordering::Relaxed).clamp(75, 130)) / 100.0
@@ -231,6 +239,14 @@ pub struct ClientState {
     pub map_filter_mask: u8,   // bit0=Animals, bit1=Monsters, bit2=Rare/Boss, bit3=Camps, bit4=Markers
     pub marker_kind_sel: u8,
     pub markers: Vec<MapMarker>,
+
+    // v3.5.0: Minecraft Dungeons isometric camera & dynamic multi-story roof cutaway
+    pub dungeons_cam: bool,
+    pub dungeons_rotate: bool,
+    pub dungeons_cutaway: bool,
+    pub dungeons_prev_cam: Option<CameraType>,
+    pub cutaway_y_smooth: f32,
+    pub cutaway_rad_smooth: f32,
 }
 
 impl Default for ClientState {
@@ -291,6 +307,12 @@ impl Default for ClientState {
             map_filter_mask: 0x1F,
             marker_kind_sel: 0,
             markers: Vec::new(),
+            dungeons_cam: false,
+            dungeons_rotate: false,
+            dungeons_cutaway: true,
+            dungeons_prev_cam: None,
+            cutaway_y_smooth: 0.0,
+            cutaway_rad_smooth: 0.0,
         }
     }
 }
@@ -449,7 +471,7 @@ pub fn on_client_tick(host: &mut dyn ClientHost) {
     let mut open_beast_ui = false;
     let mut close_now = false;
     let mut need_load_prefs = false;
-    let mut save_prefs_snap: Option<(u8, u8, Vec<MapMarker>)> = None;
+    let mut save_prefs_snap: Option<(u8, u8, bool, bool, bool, Vec<MapMarker>)> = None;
     let mut cin_cam_switch: Option<CameraType> = None;
     let riding;
 
@@ -462,7 +484,14 @@ pub fn on_client_tick(host: &mut dyn ClientHost) {
         }
         if cs.prefs_dirty {
             cs.prefs_dirty = false;
-            save_prefs_snap = Some((cs.ui_skin, cs.ui_scale_pct, cs.markers.clone()));
+            save_prefs_snap = Some((
+                cs.ui_skin,
+                cs.ui_scale_pct,
+                cs.dungeons_cam,
+                cs.dungeons_rotate,
+                cs.dungeons_cutaway,
+                cs.markers.clone(),
+            ));
         }
         if cs.screen_mode == ScreenMode::WorldMap && cs.tick.is_multiple_of(20) {
             send_list.push(vec![OP_REQUEST_MAP]);
@@ -513,7 +542,7 @@ pub fn on_client_tick(host: &mut dyn ClientHost) {
                 cs.capture_cin = None;
             }
         }
-        // Detach from FirstPerson during cinematics so the player's 3D character is visible on screen, then restore!
+        // Detach from FirstPerson during cinematics or Dungeons top-down camera, then restore!
         let cin_active = (cs.cinematic.is_some() && cs.cinematic_ticks_left > 0)
             || (cs.capture_cin.as_ref().is_some_and(|c| c.stage == 0) && cs.capture_ticks_left > 0);
         if cin_active && cs.prev_camera_type.is_none() {
@@ -521,6 +550,43 @@ pub fn on_client_tick(host: &mut dyn ClientHost) {
             cin_cam_switch = Some(CameraType::ThirdPersonFront);
         } else if !cin_active && let Some(prev) = cs.prev_camera_type.take() {
             cin_cam_switch = Some(prev);
+        } else if !cin_active {
+            if cs.dungeons_cam && cs.dungeons_prev_cam.is_none() {
+                cs.dungeons_prev_cam = Some(host.camera_type());
+                cin_cam_switch = Some(CameraType::ThirdPersonBack);
+            } else if !cs.dungeons_cam
+                && let Some(prev) = cs.dungeons_prev_cam.take()
+            {
+                cin_cam_switch = Some(prev);
+            }
+        }
+
+        // Update multi-story indoor roof cutaway height & radius when Dungeons camera is active.
+        if cs.dungeons_cam && cs.dungeons_cutaway && !cin_active {
+            if let Some(anchor) = host.camera_entity()
+                && let Some(pos) = anchor.position(host)
+            {
+                let cam_yaw = if cs.dungeons_rotate {
+                    anchor.rotation(host).map_or(DUNGEONS_FIXED_YAW, |r| r[0])
+                } else {
+                    DUNGEONS_FIXED_YAW
+                };
+                if let Some(target_y) = detect_indoor_ceiling_y(host, anchor, pos, cam_yaw) {
+                    if cs.cutaway_rad_smooth < 0.25 {
+                        cs.cutaway_y_smooth = target_y;
+                    } else {
+                        cs.cutaway_y_smooth += (target_y - cs.cutaway_y_smooth) * 0.28;
+                    }
+                    cs.cutaway_rad_smooth += (12.5 - cs.cutaway_rad_smooth) * 0.25;
+                } else {
+                    cs.cutaway_rad_smooth *= 0.72;
+                    if cs.cutaway_rad_smooth < 0.08 {
+                        cs.cutaway_rad_smooth = 0.0;
+                    }
+                }
+            }
+        } else {
+            cs.cutaway_rad_smooth = 0.0;
         }
         if cs.vs_ticks_left > 0 {
             cs.vs_ticks_left -= 1;
@@ -585,8 +651,8 @@ pub fn on_client_tick(host: &mut dyn ClientHost) {
     if need_load_prefs {
         load_client_prefs(host);
     }
-    if let Some((sk, sc, mk)) = save_prefs_snap {
-        save_client_prefs(host, sk, sc, &mk);
+    if let Some((sk, sc, dcam, drot, dcut, mk)) = save_prefs_snap {
+        save_client_prefs(host, sk, sc, dcam, drot, dcut, &mk);
     }
 
     if close_now {
@@ -624,6 +690,34 @@ pub fn on_client_tick(host: &mut dyn ClientHost) {
             set_screen_mode(ScreenMode::WorldMap);
             let _ = host.mod_screen_open(crate::ID);
             send_list.push(vec![OP_REQUEST_MAP]);
+        }
+        // Key [K] toggles Minecraft Dungeons isometric top-down camera!
+        if host.consume_click(crate::ID, crate::KEY_DUNGEONS_CAM) {
+            let mut cs = state().lock().unwrap();
+            cs.dungeons_cam = !cs.dungeons_cam;
+            DUNGEONS_CAM_ENABLED.store(cs.dungeons_cam, Ordering::Relaxed);
+            cs.prefs_dirty = true;
+            let on = cs.dungeons_cam;
+            let exp = cs.tick + 56;
+            cs.toast = Some(Toast {
+                color: if on { COL_GOLD } else { COL_CYAN },
+                title: if on {
+                    "Cámara Cenital (Dungeons): ACTIVADA".into()
+                } else {
+                    "Cámara Cenital (Dungeons): DESACTIVADA".into()
+                },
+                subtitle: if on {
+                    if cs.dungeons_rotate {
+                        "Rotación horizontal: LIBRE · Abrir techos activo".into()
+                    } else {
+                        "Rotación horizontal: FIJA · Abrir techos activo".into()
+                    }
+                } else {
+                    "Perspectiva original restaurada".into()
+                },
+                expires_tick: exp,
+            });
+            cs.queue_sound("poke_beasts:ui.click", 0.65, if on { 1.15 } else { 0.90 });
         }
         if host.consume_click(crate::ID, crate::KEY_MOUNT) {
             send_list.push(vec![OP_TOGGLE_MOUNT, sel]);
@@ -690,13 +784,136 @@ fn is_vanilla_down(host: &dyn ClientHost, name: &str) -> bool {
         .is_some_and(|m| m.down)
 }
 
-// === 3D Detached Multi-Shot Cinematic Camera (`Hooks::camera_pose` + `compute_fov` + `render_hand`) ===
+// === 3D Detached Multi-Shot Cinematic & Dungeons Top-Down Camera ===
 pub fn is_cinematic_active() -> bool {
     let Ok(cs) = state().try_lock() else {
         return false;
     };
     (cs.cinematic.is_some() && cs.cinematic_ticks_left > 0)
         || (cs.capture_cin.as_ref().is_some_and(|c| c.stage == 0) && cs.capture_ticks_left > 0)
+}
+
+pub fn is_dungeons_cam_active() -> bool {
+    DUNGEONS_CAM_ENABLED.load(Ordering::Relaxed)
+}
+
+pub fn should_hide_first_person_hand() -> bool {
+    is_cinematic_active() || is_dungeons_cam_active()
+}
+
+/// Pure screen-aligned WASD remapping for fixed-yaw isometric camera.
+pub fn remap_dungeons_movement(
+    fwd: f32,
+    strafe: f32,
+    cam_yaw_deg: f32,
+    player_yaw_deg: f32,
+) -> (f32, f32) {
+    let d = (cam_yaw_deg - player_yaw_deg).to_radians();
+    let (s, c) = d.sin_cos();
+    let nf = (fwd * c + strafe * s).clamp(-1.0, 1.0);
+    let ns = (-fwd * s + strafe * c).clamp(-1.0, 1.0);
+    (nf, ns)
+}
+
+/// Remaps WASD to match the fixed isometric screen axes when horizontal rotation is locked.
+pub fn on_movement_input(host: &dyn ClientHost, event: &mut MovementInputEvent) {
+    if !is_dungeons_cam_active()
+        || is_cinematic_active()
+        || DUNGEONS_CAM_ROTATE.load(Ordering::Relaxed)
+    {
+        return;
+    }
+    if event.forward.abs() < 0.01 && event.strafe.abs() < 0.01 {
+        return;
+    }
+    let Some(player_yaw) = host
+        .camera_entity()
+        .and_then(|e| e.rotation(host))
+        .map(|r| r[0])
+    else {
+        return;
+    };
+    let (nf, ns) = remap_dungeons_movement(event.forward, event.strafe, DUNGEONS_FIXED_YAW, player_yaw);
+    event.forward = nf;
+    event.strafe = ns;
+}
+
+/// Hands dynamic multi-story roof cutaway parameters to `PokeSky Lite` (`frame.mods[0]`).
+pub fn on_shader_params(host: &dyn ClientHost, event: &mut ShaderParamsEvent<'_>) {
+    if !is_dungeons_cam_active()
+        || is_cinematic_active()
+        || !DUNGEONS_CUTAWAY_ENABLED.load(Ordering::Relaxed)
+    {
+        event.params[0] = [0.0; 4];
+        return;
+    }
+    let (cut_y, cut_rad) = {
+        let Ok(cs) = state().try_lock() else {
+            return;
+        };
+        (cs.cutaway_y_smooth, cs.cutaway_rad_smooth)
+    };
+    if cut_rad <= 0.1 {
+        event.params[0] = [0.0; 4];
+        return;
+    }
+    let Some(pos) = host.camera_entity().and_then(|e| e.position(host)) else {
+        event.params[0] = [0.0; 4];
+        return;
+    };
+    event.params[0] = [pos[0] as f32, cut_y, pos[2] as f32, cut_rad];
+}
+
+/// Scans columns above the player's current floor to find the lowest solid ceiling Y (works on any story!).
+fn detect_indoor_ceiling_y(
+    host: &dyn ClientHost,
+    anchor: EntityRef,
+    pos: [f64; 3],
+    cam_yaw_deg: f32,
+) -> Option<f32> {
+    let level = anchor.level(host)?;
+    let bx = pos[0].floor() as i32;
+    let by = pos[1].floor() as i32;
+    let bz = pos[2].floor() as i32;
+    let y_rad = f64::from(cam_yaw_deg).to_radians();
+    // 1 column toward the camera catches doorways/overhangs right as you step in.
+    let cx = (pos[0] + y_rad.sin() * 2.0).floor() as i32;
+    let cz = (pos[2] - y_rad.cos() * 2.0).floor() as i32;
+    let cols = [
+        (bx, bz),
+        (bx + 1, bz),
+        (bx - 1, bz),
+        (bx, bz + 1),
+        (bx, bz - 1),
+        (cx, cz),
+    ];
+
+    let mut center_hit = false;
+    let mut hit_count = 0u8;
+    let mut min_ceil_y = i32::MAX;
+    for (idx, (x, z)) in cols.iter().enumerate() {
+        for dy in 2..=10 {
+            let cy = by + dy;
+            if let Some(st) = level.block_state(host, [*x, cy, *z]) {
+                let id = st.block().id(host);
+                if !is_passable_non_solid(&id) && id != "minecraft:water" {
+                    if idx == 0 {
+                        center_hit = true;
+                    }
+                    hit_count += 1;
+                    if cy < min_ceil_y {
+                        min_ceil_y = cy;
+                    }
+                    break;
+                }
+            }
+        }
+    }
+    if center_hit || hit_count >= 2 {
+        Some((min_ceil_y as f32 - 0.12).max(pos[1] as f32 + 2.05))
+    } else {
+        None
+    }
 }
 
 pub fn on_compute_fov(event: &mut ComputeFovEvent) {
@@ -720,6 +937,10 @@ pub fn on_compute_fov(event: &mut ComputeFovEvent) {
                 / f32::from(cs.capture_ticks_total);
         let overall = ((f32::from(cap.shakes.saturating_sub(1)) + p_in) / 3.0).clamp(0.0, 1.0);
         event.degrees = if overall < 0.34 { 48.0 } else { 45.0 };
+        return;
+    }
+    if cs.dungeons_cam {
+        event.degrees = 42.0;
     }
 }
 
@@ -916,6 +1137,36 @@ pub fn on_camera_pose(host: &dyn ClientHost, event: &mut CameraPoseEvent<'_>) {
             let cam = anchor_ent.map_or(desired, |a_ent| safe_cam_pos(host, a_ent, aim, desired));
             aim_camera_at(event, cam, aim);
         }
+        return;
+    }
+
+    // Minecraft Dungeons isometric top-down camera (fixed horizontal yaw by default, or free rotation if enabled!)
+    if is_dungeons_cam_active() {
+        if host.camera_type() == CameraType::FirstPerson {
+            host.set_camera_type(CameraType::ThirdPersonBack);
+        }
+        let Some(anchor_ent) = host.camera_entity() else {
+            return;
+        };
+        let Some(pos) = anchor_ent.position(host) else {
+            return;
+        };
+        let cam_yaw = if DUNGEONS_CAM_ROTATE.load(Ordering::Relaxed) {
+            anchor_ent.rotation(host).map_or(DUNGEONS_FIXED_YAW, |r| r[0])
+        } else {
+            DUNGEONS_FIXED_YAW
+        };
+        let yaw_r = f64::from(cam_yaw).to_radians();
+        let pitch_r = f64::from(DUNGEONS_PITCH_DEG).to_radians();
+        let horiz = DUNGEONS_CAM_DIST * pitch_r.cos();
+        let vert = DUNGEONS_CAM_DIST * pitch_r.sin();
+        let aim = [pos[0], pos[1] + 0.9, pos[2]];
+        let cam = [
+            aim[0] + yaw_r.sin() * horiz,
+            aim[1] + vert,
+            aim[2] - yaw_r.cos() * horiz,
+        ];
+        aim_camera_at(event, cam, aim);
     }
 }
 
@@ -3368,6 +3619,9 @@ struct ClientStateRender {
     marker_kind_sel: u8,
     markers: Vec<MapMarker>,
     beast_sheet_slot: usize,
+    dungeons_cam: bool,
+    dungeons_rotate: bool,
+    dungeons_cutaway: bool,
 }
 
 impl ClientState {
@@ -3411,6 +3665,9 @@ impl ClientState {
             marker_kind_sel: self.marker_kind_sel,
             markers: self.markers.clone(),
             beast_sheet_slot: self.beast_sheet_slot,
+            dungeons_cam: self.dungeons_cam,
+            dungeons_rotate: self.dungeons_rotate,
+            dungeons_cutaway: self.dungeons_cutaway,
         }
     }
 }
@@ -3603,6 +3860,9 @@ fn render_shop_screen(
 fn load_client_prefs(host: &dyn ClientHost) {
     let mut skin = 0u8;
     let mut scale_pct = 100u8;
+    let mut dungeons_cam = false;
+    let mut dungeons_rotate = false;
+    let mut dungeons_cutaway = true;
     let mut markers = Vec::new();
     if let Ok(p) = ConfigPath::new("poke_beasts_ui_prefs.txt")
         && let Ok(bytes) = host.data_files().read(&p)
@@ -3612,6 +3872,12 @@ fn load_client_prefs(host: &dyn ClientHost) {
                 skin = v.trim().parse::<u8>().unwrap_or(0).min(3);
             } else if let Some(v) = line.strip_prefix("scale=") {
                 scale_pct = v.trim().parse::<u8>().unwrap_or(100).clamp(75, 130);
+            } else if let Some(v) = line.strip_prefix("dungeons_cam=") {
+                dungeons_cam = v.trim() == "1";
+            } else if let Some(v) = line.strip_prefix("dungeons_rotate=") {
+                dungeons_rotate = v.trim() == "1";
+            } else if let Some(v) = line.strip_prefix("dungeons_cutaway=") {
+                dungeons_cutaway = v.trim() != "0";
             } else if let Some(rest) = line.strip_prefix("marker=") {
                 let parts: Vec<&str> = rest.split('|').collect();
                 if parts.len() >= 5
@@ -3635,15 +3901,34 @@ fn load_client_prefs(host: &dyn ClientHost) {
     }
     ACTIVE_SKIN.store(skin, Ordering::Relaxed);
     ACTIVE_SCALE_PCT.store(scale_pct, Ordering::Relaxed);
+    DUNGEONS_CAM_ENABLED.store(dungeons_cam, Ordering::Relaxed);
+    DUNGEONS_CAM_ROTATE.store(dungeons_rotate, Ordering::Relaxed);
+    DUNGEONS_CUTAWAY_ENABLED.store(dungeons_cutaway, Ordering::Relaxed);
     let mut cs = state().lock().unwrap();
     cs.ui_skin = skin;
     cs.ui_scale_pct = scale_pct;
+    cs.dungeons_cam = dungeons_cam;
+    cs.dungeons_rotate = dungeons_rotate;
+    cs.dungeons_cutaway = dungeons_cutaway;
     cs.markers = markers;
 }
 
-fn save_client_prefs(host: &dyn ClientHost, skin: u8, scale_pct: u8, markers: &[MapMarker]) {
+fn save_client_prefs(
+    host: &dyn ClientHost,
+    skin: u8,
+    scale_pct: u8,
+    dungeons_cam: bool,
+    dungeons_rotate: bool,
+    dungeons_cutaway: bool,
+    markers: &[MapMarker],
+) {
     if let Ok(p) = ConfigPath::new("poke_beasts_ui_prefs.txt") {
-        let mut out = format!("skin={skin}\nscale={scale_pct}\n");
+        let mut out = format!(
+            "skin={skin}\nscale={scale_pct}\ndungeons_cam={}\ndungeons_rotate={}\ndungeons_cutaway={}\n",
+            u8::from(dungeons_cam),
+            u8::from(dungeons_rotate),
+            u8::from(dungeons_cutaway),
+        );
         for m in markers.iter().take(32) {
             let clean = m.label.replace(['|', '\n', '\r'], " ");
             out.push_str(&format!("marker={}|{}|{}|{}|{clean}\n", m.x, m.y, m.z, m.icon_kind));
@@ -3686,27 +3971,58 @@ fn render_tab_settings(
     }
 
     // UI Size / Scale Selector
-    let sy = by + 86.0;
+    let sy = by + 81.0;
     batch.text(&format!("✦ TAMAÑO DE INTERFACES: {}%", cs.ui_scale_pct), [px, sy], COL_CYAN, true);
     let bw = (pw - 24.0) / 5.0;
     for (idx, &pct) in UI_SCALE_PRESETS.iter().enumerate() {
-        let r = [px + (idx as f32) * (bw + 6.0), sy + 13.0, bw, 22.0];
+        let r = [px + (idx as f32) * (bw + 6.0), sy + 12.0, bw, 19.0];
         let sel = cs.ui_scale_pct == pct;
         let hov = in_rect(mouse, r);
         draw_round_btn(batch, r, &format!("{pct}%"), if sel { COL_GOLD } else { COL_CYAN }, sel || hov, true);
     }
 
+    // Minecraft Dungeons Isometric Top-Down Camera Controls
+    let dy = sy + 37.0;
+    batch.text("✦ CÁMARA CENITAL ESTILO MINECRAFT DUNGEONS [K] (requiere PokeSky Lite para abrir techos)", [px, dy], COL_GOLD, true);
+    let cw3 = (pw - 12.0) / 3.0;
+    let cam_btn = [px, dy + 12.0, cw3, 20.0];
+    let rot_btn = [px + cw3 + 6.0, dy + 12.0, cw3, 20.0];
+    let cut_btn = [px + (cw3 + 6.0) * 2.0, dy + 12.0, cw3, 20.0];
+    draw_round_btn(
+        batch,
+        cam_btn,
+        if cs.dungeons_cam { "Cenital: ON" } else { "Cenital: OFF" },
+        if cs.dungeons_cam { COL_EMERALD } else { COL_CYAN },
+        cs.dungeons_cam || in_rect(mouse, cam_btn),
+        true,
+    );
+    draw_round_btn(
+        batch,
+        rot_btn,
+        if cs.dungeons_rotate { "Rotación H: LIBRE" } else { "Rotación H: FIJA" },
+        if cs.dungeons_rotate { COL_GOLD } else { COL_VIOLET },
+        in_rect(mouse, rot_btn),
+        true,
+    );
+    draw_round_btn(
+        batch,
+        cut_btn,
+        if cs.dungeons_cutaway { "Abrir Techos: ON" } else { "Abrir Techos: OFF" },
+        if cs.dungeons_cutaway { COL_EMERALD } else { COL_MUTED },
+        cs.dungeons_cutaway || in_rect(mouse, cut_btn),
+        true,
+    );
+
     // Global World Map Shortcut + Vanilla Resource Pack Info
-    let my = sy + 46.0;
-    let map_btn = [px, my, pw * 0.48, 28.0];
+    let my = dy + 38.0;
+    let map_btn = [px, my, pw * 0.48, 24.0];
     draw_round_btn(batch, map_btn, "🗺 ABRIR MAPA GLOBAL [N]", COL_EMERALD, in_rect(mouse, map_btn), true);
 
-    let info_r = [px + pw * 0.50, my, pw * 0.50, (bh - (my - by) - 6.0).max(46.0)];
+    let info_r = [px + pw * 0.50, my, pw * 0.50, (bh - (my - by) - 4.0).max(28.0)];
     draw_round_box(batch, info_r, 6.0, COL_CARD, Some(COL_BORDER));
-    batch.text("HUD Vanilla a juego:", [info_r[0] + 8.0, info_r[1] + 6.0], COL_GOLD, true);
-    batch.text("Activa en Paquetes de Recursos:", [info_r[0] + 8.0, info_r[1] + 17.0], COL_TEXT, false);
     let pack_name = UI_SKINS[usize::from(cs.ui_skin.min(3))].2;
-    batch.text(pack_name, [info_r[0] + 8.0, info_r[1] + 29.0], COL_CYAN, true);
+    batch.text("HUD Vanilla a juego:", [info_r[0] + 8.0, info_r[1] + 4.0], COL_GOLD, true);
+    batch.text(pack_name, [info_r[0] + 8.0, info_r[1] + 15.0], COL_CYAN, true);
 }
 
 fn handle_settings_click(cs: &mut ClientState, l: &Layout, by: f32, _bh: f32, mouse: [f32; 2]) {
@@ -3725,10 +4041,10 @@ fn handle_settings_click(cs: &mut ClientState, l: &Layout, by: f32, _bh: f32, mo
         }
     }
 
-    let sy = by + 86.0;
+    let sy = by + 81.0;
     let bw = (pw - 24.0) / 5.0;
     for (idx, &pct) in UI_SCALE_PRESETS.iter().enumerate() {
-        let r = [px + (idx as f32) * (bw + 6.0), sy + 13.0, bw, 22.0];
+        let r = [px + (idx as f32) * (bw + 6.0), sy + 12.0, bw, 19.0];
         if in_rect(mouse, r) {
             cs.ui_scale_pct = pct;
             ACTIVE_SCALE_PCT.store(pct, Ordering::Relaxed);
@@ -3738,8 +4054,35 @@ fn handle_settings_click(cs: &mut ClientState, l: &Layout, by: f32, _bh: f32, mo
         }
     }
 
-    let my = sy + 46.0;
-    let map_btn = [px, my, pw * 0.48, 28.0];
+    let dy = sy + 37.0;
+    let cw3 = (pw - 12.0) / 3.0;
+    let cam_btn = [px, dy + 12.0, cw3, 20.0];
+    let rot_btn = [px + cw3 + 6.0, dy + 12.0, cw3, 20.0];
+    let cut_btn = [px + (cw3 + 6.0) * 2.0, dy + 12.0, cw3, 20.0];
+    if in_rect(mouse, cam_btn) {
+        cs.dungeons_cam = !cs.dungeons_cam;
+        DUNGEONS_CAM_ENABLED.store(cs.dungeons_cam, Ordering::Relaxed);
+        cs.prefs_dirty = true;
+        cs.queue_sound("poke_beasts:ui.click", 0.65, if cs.dungeons_cam { 1.15 } else { 0.90 });
+        return;
+    }
+    if in_rect(mouse, rot_btn) {
+        cs.dungeons_rotate = !cs.dungeons_rotate;
+        DUNGEONS_CAM_ROTATE.store(cs.dungeons_rotate, Ordering::Relaxed);
+        cs.prefs_dirty = true;
+        cs.queue_sound("poke_beasts:ui.click", 0.60, 1.05);
+        return;
+    }
+    if in_rect(mouse, cut_btn) {
+        cs.dungeons_cutaway = !cs.dungeons_cutaway;
+        DUNGEONS_CUTAWAY_ENABLED.store(cs.dungeons_cutaway, Ordering::Relaxed);
+        cs.prefs_dirty = true;
+        cs.queue_sound("poke_beasts:ui.click", 0.60, 1.05);
+        return;
+    }
+
+    let my = dy + 38.0;
+    let map_btn = [px, my, pw * 0.48, 24.0];
     if in_rect(mouse, map_btn) {
         cs.open_map_queued = true;
         cs.queue_sound("poke_beasts:ui.open", 0.60, 1.05);
