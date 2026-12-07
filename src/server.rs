@@ -1604,7 +1604,7 @@ pub fn deploy_or_recall(host: &mut dyn ServerHost, player: PlayerRef, slot: usiz
     // Apply real level-scaled max health & Alpha/Evolved/Legendary physical scale!
     let eff_max_hp = (beast.max_hp * buffs.hp_mult).clamp(8.0, 600.0);
     let _ = living.set_attribute_base(host, "minecraft:max_health", f64::from(eff_max_hp));
-    let mut scale_val = match beast.rank() {
+    let mut scale_val: f64 = match beast.rank() {
         2 => 1.30,
         1 => 1.15,
         _ => 1.0,
@@ -1727,7 +1727,7 @@ fn trigger_special_ability(
         0 => keys.p_crit,
         1 => keys.p_end_rod,
         2 => keys.p_cloud,
-        _ => match elem {
+        _ => match beast.element() {
             crate::species::Element::Fire => keys.p_flame,
             crate::species::Element::Ice => keys.p_snow,
             crate::species::Element::Shadow => keys.p_witch,
@@ -2973,7 +2973,7 @@ fn award_xp_to_slot(
             if evolved_name.is_some() {
                 let _ = liv.set_health(host, eff_max);
             }
-            let mut sc = match rank {
+            let mut sc: f64 = match rank {
                 2 => 1.30,
                 1 => 1.15,
                 _ => 1.0,

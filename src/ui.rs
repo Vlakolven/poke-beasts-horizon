@@ -9,7 +9,7 @@ use std::sync::{Mutex, OnceLock};
 
 use mod_api::{
     CameraPoseEvent, ClientHost, ConfigPath, Corner, CrosshairTarget, DrawContext, GuiEntity,
-    GuiEntityLook, GuiEntityView, Host, ItemKey, PayloadBytes, PayloadId, SoundPlay,
+    GuiEntityLook, GuiEntityView, ItemKey, PayloadBytes, PayloadId, SoundPlay,
 };
 
 use crate::model::{BeastEntry, BeastOrder, TrainerBuffs, EVOLUTION_LEVEL, MAX_PARTY, MAX_PC};
