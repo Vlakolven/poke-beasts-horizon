@@ -1,9 +1,9 @@
 schema = 1
 id = "pokesky_lite"
 name = "PokeSky Lite"
-version = "2.2.1"
+version = "2.3.0"
 api = "0.2"
-description = "Texturas cartoonizadas estilo Zelda Breath of the Wild, agua realista con refraccion y espuma, suelo que refleja luz/lluvia, contornos por conjunto activables, sol/luna circulares, nubes y viento 3D (Intel UHD)."
+description = "Modo dual Cel-Shading Zelda o Texturas Realistas (relieve PBR), sombras de contacto suaves + sombras reales 512px opcionales, luz dinamica en mano (antorcha, linterna, Baculo Astral), agua realista, reflejos y viento 3D."
 authors = ["PokeBeasts"]
 license = "MIT"
 shared = ["common.wgsl"]
@@ -20,13 +20,20 @@ stars = false
 file = "vertex.wgsl"
 name = "Vegetacion al viento"
 
+[shadow]
+resolution = 512
+distance = 64.0
+option = "real_shadows"
+
 [material]
 file = "material.wgsl"
-name = "Zelda Cartoon, Agua y Reflejos"
+files = ["lighting_shadow.wgsl"]
+name = "Zelda Cartoon / Realista, Agua y Reflejos"
 
 [entity]
 file = "entity.wgsl"
-name = "Cel-Shading Entidades Zelda"
+files = ["lighting_shadow.wgsl"]
+name = "Entidades Cel-Shading / Realista"
 
 [[post]]
 file = "post/cel_wind.wgsl"
@@ -121,12 +128,73 @@ sprites = [
     "block/pale_hanging_moss*",
 ]
 
+[[lights]]
+color = [1.35, 0.80, 0.36]
+blocks = ["torch", "wall_torch", "lantern", "campfire", "fire", "jack_o_lantern", "furnace", "smoker", "blast_furnace", "*_candle", "candle"]
+
+[[lights]]
+color = [1.22, 0.98, 0.58]
+blocks = ["glowstone", "shroomlight", "ochre_froglight", "redstone_lamp"]
+
+[[lights]]
+color = [0.34, 0.84, 1.30]
+blocks = ["soul_torch", "soul_wall_torch", "soul_lantern", "soul_campfire", "sea_lantern", "beacon", "conduit"]
+
+[[lights]]
+color = [0.95, 0.78, 1.35]
+blocks = ["end_rod", "amethyst_cluster", "pearlescent_froglight"]
+
+[[lights]]
+color = [1.45, 0.48, 0.14]
+blocks = ["lava", "magma_block"]
+
+[[particle_lights]]
+particles = ["end_rod", "witch"]
+color = [0.76, 0.56, 1.35]
+reach = 7.5
+
+[[particle_lights]]
+particles = ["flame", "small_flame", "lava"]
+color = [1.25, 0.72, 0.30]
+reach = 5.5
+
+[[options]]
+id = "realistic_textures"
+name = "Texturas Realistas (Relieve PBR)"
+description = "Activa texturas realistas con relieve 3D, micro-contraste y brillo fisico (reemplaza el modo Cel-Shading mientras esta activo). Desactivalo para usar Cel-Shading Zelda."
+type = "bool"
+default = false
+
 [[options]]
 id = "cartoon_textures"
-name = "Texturas Cartoon (Activar)"
-description = "Cartooniza las texturas de Minecraft (trazo pintado suave estilo Zelda). Desactivalo para mantener las texturas normales con el resto del shader."
+name = "Texturas Cel-Shading (Zelda)"
+description = "Cartooniza las texturas de Minecraft (trazo pintado suave estilo Zelda). Desactiva ambas opciones para usar texturas vanilla limpias."
 type = "bool"
 default = true
+
+[[options]]
+id = "contact_shadows"
+name = "Sombras suaves de contacto"
+description = "Sombras suaves de oclusion bajo entidades, criaturas y uniones de bloques (casi 0 impacto en FPS)."
+type = "bool"
+default = true
+
+[[options]]
+id = "real_shadows"
+name = "Sombras Reales Ligeras (512px)"
+description = "Mapa de sombras reales del sol y luna a baja resolucion (512px, desactivado por defecto para maximo rendimiento en Intel UHD)."
+type = "bool"
+default = false
+
+[[options]]
+id = "hand_light_reflect"
+name = "Luz dinamica en mano (Reflejo)"
+description = "Sostener antorcha, linterna, piedra luminosa o Baculo Astral ilumina y refleja luz en el suelo y paredes frente a ti en tiempo real."
+type = "float"
+default = 1.0
+min = 0.0
+max = 1.5
+step = 0.05
 
 [[options]]
 id = "cel_shading"

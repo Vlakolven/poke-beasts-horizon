@@ -1,12 +1,16 @@
 // PokeSky Lite v2.2 — Cartoonized Zelda Breath of the Wild cel-shading & bold rim-light
 // for players, animals, monsters, and all 20 custom 3D PokeBeasts!
+override realistic_textures: bool = false;
 override cartoon_textures: bool = true;
 override cel_shading: f32 = 0.88;
+override real_shadows: bool = false;
+override hand_light_reflect: f32 = 1.0;
 override warm_lights: f32 = 0.55;
 
 fn entity(input: EntityInput) -> Surface {
     var raw_albedo = input.albedo.rgb;
-    if cartoon_textures && cel_shading > 0.001 && !input.full_light {
+    let use_cartoon = cartoon_textures && !realistic_textures;
+    if use_cartoon && cel_shading > 0.001 && !input.full_light {
         raw_albedo = cartoonize_albedo(raw_albedo, cel_shading * 0.85);
     }
 
@@ -33,11 +37,21 @@ fn entity(input: EntityInput) -> Surface {
         let day_w = daylight();
         let clear = 1.0 - frame.rain * 0.50;
 
-        // 1) Sharp Breath of the Wild cel terminator + painted cool shadow + bold rim highlight!
-        if cel_shading > 0.001 {
+        let sun_sh = select(1.0, sample_light_shadow(input.position, input.normal), real_shadows);
+
+        // 1) Dual mode: Realistic PBR-style specular OR Breath of the Wild cel-shading!
+        if realistic_textures {
+            let ndotl = max(dot(input.normal, light_dir), 0.0);
+            let direct = sky_l * clear * sun_sh;
+            let half_raw = view_dir + light_dir;
+            let half_v = half_raw / max(length(half_raw), 0.001);
+            let spec = pow(max(dot(input.normal, half_v), 0.0), 28.0) * direct * 0.35;
+            let sun_tint = mix(vec3<f32>(0.62, 0.78, 1.05), vec3<f32>(1.14, 1.05, 0.90), day_w);
+            col = col * mix(0.68, 1.12, ndotl * direct) + sun_tint * spec;
+        } else if cel_shading > 0.001 {
             let ndotl = dot(input.normal, light_dir);
-            let lit_band = smoothstep(-0.08, 0.04, ndotl);
-            let hi_band = smoothstep(0.54, 0.64, ndotl);
+            let lit_band = smoothstep(-0.08, 0.04, ndotl) * sun_sh;
+            let hi_band = smoothstep(0.54, 0.64, ndotl) * sun_sh;
             let cel_factor = 0.46 + 0.64 * lit_band + 0.16 * hi_band;
 
             let shadow_tint = mix(vec3<f32>(0.66, 0.80, 1.26), vec3<f32>(1.06, 1.02, 0.93), lit_band);
@@ -47,9 +61,19 @@ fn entity(input: EntityInput) -> Surface {
 
             // Signature BotW hard-stepped sunlit rim edge around character & creature silhouettes!
             let fresnel = 1.0 - abs(dot(view_dir, input.normal));
-            let rim = smoothstep(0.50, 0.60, fresnel) * smoothstep(-0.24, 0.30, ndotl);
+            let rim = smoothstep(0.50, 0.60, fresnel) * smoothstep(-0.24, 0.30, ndotl) * sun_sh;
             let rim_tint = mix(vec3<f32>(0.52, 0.74, 1.08), vec3<f32>(1.14, 1.02, 0.78), day_w);
             col += flashed * rim_tint * rim * (0.25 + 0.75 * sky_l) * cel_shading * clear * 0.78;
+        } else if real_shadows {
+            col *= mix(0.65, 1.0, sun_sh);
+        }
+
+        // Dynamic handheld light bounce on nearby animals/creatures
+        if hand_light_reflect > 0.001 {
+            let dyn_l = max(input.colored_light, vec3<f32>(0.0));
+            let hand_facing = max(dot(input.normal, view_dir), 0.0);
+            let hand_att = exp(-length(input.position) * 0.16) * (0.45 + 0.55 * hand_facing);
+            col += flashed * dyn_l * hand_att * 0.85 * hand_light_reflect;
         }
 
         // 2) Warm torchlight consistency with terrain

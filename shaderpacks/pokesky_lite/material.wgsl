@@ -1,8 +1,11 @@
 // PokeSky Lite v2.2 — True Zelda Cartoonized Textures (mipmap brush smoothing + tonal bands),
 // Realistic Water (refraction, depth absorption, shoreline foam, caustics & Fresnel sky reflection),
 // and Light-Reflecting Ground / Wet Rain Puddles — zero extra render passes, 0% extra terrain RAM!
+override realistic_textures: bool = false;
 override cartoon_textures: bool = true;
 override cel_shading: f32 = 0.88;
+override real_shadows: bool = false;
+override hand_light_reflect: f32 = 1.0;
 override water_realism: f32 = 0.90;
 override ground_reflect: f32 = 0.70;
 override warm_lights: f32 = 0.55;
@@ -115,17 +118,37 @@ fn material(input: MaterialInput) -> Surface {
     }
 
     // =========================================================================
-    // B) TRUE ZELDA CARTOONIZED TEXTURES + BREATH OF THE WILD CEL-SHADING
+    // B) DUAL TEXTURE ENGINE: REALISTIC PBR RELIEF OR ZELDA CARTOON CEL-SHADING
     // =========================================================================
     var base_albedo = input.albedo.rgb;
     var detail_diff = 0.15;
+    var surf_n = input.normal;
+    let use_cartoon = cartoon_textures && !realistic_textures;
+    let use_cel = !realistic_textures && cel_shading > 0.001;
 
-    // 1 hardware mipmap read smooths away noisy 16x16 grain into painted Zelda brush strokes!
-    if ((cartoon_textures && cel_shading > 0.001) || ground_reflect > 0.001) && !input.translucent && input.fluid == 0u {
+    // 1 hardware mipmap read used for BOTH Zelda brush smoothing AND Realistic high-pass detail + roughness!
+    if ((use_cartoon && cel_shading > 0.001) || realistic_textures || ground_reflect > 0.001) && !input.translucent && input.fluid == 0u {
         let soft_tex = block_texture_level(input.uv, block_texture_lod() + 1.75);
         detail_diff = length(input.albedo.rgb - soft_tex.rgb);
 
-        if cartoon_textures && cel_shading > 0.001 {
+        if realistic_textures && input.albedo.a > 0.85 {
+            // Crisp micro-contrast sharpening + procedural normal-map bump from texture luminance gradients!
+            let hp = input.albedo.rgb - soft_tex.rgb;
+            base_albedo = clamp(base_albedo + hp * 0.42, vec3<f32>(0.0), vec3<f32>(1.25));
+
+            let h_lum = luminance(input.albedo.rgb);
+            let dhx = dpdx(h_lum);
+            let dhy = dpdy(h_lum);
+            let dpx = dpdx(input.position);
+            let dpy = dpdy(input.position);
+            let n_len_x = max(length(dpx), 0.002);
+            let n_len_y = max(length(dpy), 0.002);
+            let tang_x = dpx / n_len_x;
+            let tang_y = dpy / n_len_y;
+            let bump_fade = 1.0 - smoothstep(10.0, 32.0, length(input.position));
+            let bump_vec = (tang_x * dhx + tang_y * dhy) * select(1.85, 0.55, is_foliage) * bump_fade;
+            surf_n = normalize(input.normal - bump_vec);
+        } else if use_cartoon && cel_shading > 0.001 {
             // Only blur opaque texel interiors (never bleed transparent cutout borders on flowers/leaves!)
             if soft_tex.a > 0.88 && input.albedo.a > 0.90 {
                 // Erase noisy grass/stone/dirt/wood speckles while keeping crisp structural lines (bricks, windows, ores!)
@@ -137,17 +160,39 @@ fn material(input: MaterialInput) -> Surface {
         }
     }
 
+    // Optional lightweight 512px real directional shadow map (disabled by default!)
+    var sun_shadow = 1.0;
+    if real_shadows && input.fluid == 0u && input.emission < 0.5 {
+        sun_shadow = sample_light_shadow(input.position, input.normal);
+    }
+
     var lit = input.lit_tint;
     var col = base_albedo * lit;
 
-    if cel_shading > 0.001 && input.fluid == 0u && input.emission < 0.5 {
+    if realistic_textures && input.fluid == 0u && input.emission < 0.5 {
+        // Physically-inspired realistic shading with bump relief, sky/sun contrast & crisp specular!
+        let ndotl = max(dot(surf_n, light_dir), 0.0);
+        let direct_vis = sky_l * clear * sun_shadow;
+        let sun_col = mix(vec3<f32>(0.55, 0.72, 1.05), vec3<f32>(1.18, 1.08, 0.92), day_w);
+        let amb_col = mix(vec3<f32>(0.58, 0.68, 0.92), vec3<f32>(0.84, 0.92, 1.06), day_w);
+        let shade_fac = mix(0.62, 1.18, ndotl * direct_vis);
+        col = base_albedo * lit * mix(amb_col, sun_col, ndotl * direct_vis * 0.75) * shade_fac;
+
+        // Micro-specular highlight from procedural relief
+        let half_raw = view_dir + light_dir;
+        let half_v = half_raw / max(length(half_raw), 0.001);
+        let roughness = clamp(0.28 + detail_diff * 1.9, 0.18, 0.92);
+        let spec_pow = mix(64.0, 10.0, roughness);
+        let spec = pow(max(dot(surf_n, half_v), 0.0), spec_pow) * (1.0 - roughness * 0.75) * direct_vis;
+        col += sun_col * spec * select(0.45, 0.12, is_foliage);
+    } else if use_cel && input.fluid == 0u && input.emission < 0.5 {
         let l_lin = max(luminance(lit), 0.0001);
         let l_gam = pow(l_lin, 1.0 / 2.2);
 
         let ndotl = dot(input.normal, light_dir);
         let sky_open = smoothstep(0.58, 0.94, sky_l);
-        let dir_bias = select(ndotl * 0.30, 0.10 + ndotl * 0.14, is_foliage) * sky_l * clear;
-        let cel_signal = clamp(l_gam * (0.72 + 0.28 * sky_open) + dir_bias, 0.0, 1.25);
+        let dir_bias = select(ndotl * 0.30, 0.10 + ndotl * 0.14, is_foliage) * sky_l * clear * sun_shadow;
+        let cel_signal = clamp(l_gam * (0.72 + 0.28 * sky_open) * mix(0.66, 1.0, sun_shadow) + dir_bias, 0.0, 1.25);
 
         let cel_gam = cel_ramp(cel_signal);
         let cel_lin = pow(max(cel_gam, 0.0), 2.2);
@@ -156,7 +201,7 @@ fn material(input: MaterialInput) -> Surface {
 
         // Signature BotW cool-cobalt shadows vs warm creamy Hyrule sunlit planes
         let in_shadow = smoothstep(0.68, 0.36, cel_gam) * sky_l * (1.0 - block_l * 0.85);
-        let in_sun = smoothstep(0.76, 1.02, cel_gam) * sky_l * clear;
+        let in_sun = smoothstep(0.76, 1.02, cel_gam) * sky_l * clear * sun_shadow;
         let shadow_col = mix(vec3<f32>(0.68, 0.78, 1.18), vec3<f32>(0.62, 0.78, 1.26), day_w);
         let sun_col = mix(vec3<f32>(0.88, 0.94, 1.08), vec3<f32>(1.12, 1.05, 0.90), day_w);
 
@@ -171,11 +216,26 @@ fn material(input: MaterialInput) -> Surface {
 
         // Subtle crisp BotW sunlit Fresnel rim along block & hill edges
         let fresnel_r = 1.0 - abs(dot(view_dir, input.normal));
-        let rim = smoothstep(0.62, 0.74, fresnel_r) * smoothstep(-0.10, 0.35, ndotl) * sky_l * clear;
+        let rim = smoothstep(0.62, 0.74, fresnel_r) * smoothstep(-0.10, 0.35, ndotl) * sky_l * clear * sun_shadow;
         let rim_tint = mix(vec3<f32>(0.45, 0.65, 1.0), vec3<f32>(1.0, 0.94, 0.76), day_w);
 
         let cel_col = base_albedo * cel_lit + base_albedo * rim_tint * rim * 0.20;
         col = mix(col, cel_col, cel_shading);
+    } else if real_shadows && input.fluid == 0u && input.emission < 0.5 {
+        col *= mix(0.60, 1.0, sun_shadow);
+    }
+
+    // Dynamic handheld light illumination + specular wall/ground reflection (torch, lantern, Astral Staff!)
+    if hand_light_reflect > 0.001 && input.fluid == 0u {
+        let dyn_l = max(input.colored_light, vec3<f32>(0.0));
+        if dot(dyn_l, dyn_l) > 0.0004 {
+            let hand_dist = length(input.position);
+            let hand_facing = max(dot(surf_n, view_dir), 0.0);
+            let hand_att = exp(-hand_dist * 0.15) * (0.45 + 0.55 * hand_facing);
+            let smoothness_h = clamp(1.0 - detail_diff * 2.0, 0.25, 0.92);
+            let hand_spec = pow(hand_facing, 12.0) * smoothstep(14.0, 0.5, hand_dist) * smoothness_h;
+            col += (base_albedo * dyn_l * (1.20 * hand_att + 0.38) + dyn_l * hand_spec * 0.55) * hand_light_reflect;
+        }
     }
 
     // =========================================================================

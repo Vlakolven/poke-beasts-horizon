@@ -1,6 +1,6 @@
 id = "poke_beasts"
 name = "PokeBeasts"
-version = "3.3.0"
+version = "3.3.1"
 description = "82 especies capturables (20 criaturas 3D con sonidos propios), monturas 100% manuales, Jefes Alfa, cinemáticas de captura y noche, Máquina de Curación, Libro de Recetas 3x3 e interfaz estilo Smash Ultimate."
 authors = ["Manu & Partner"]
 license = "MIT"

@@ -1317,7 +1317,7 @@ def build_lang():
         f"key.{MOD}.open_ui": "Abrir Menú PokeTech",
         f"key.{MOD}.toggle_beast": "Sacar / Guardar Compañero",
         f"key.{MOD}.attack_cmd": "Ordenar ¡Atacar!",
-        f"key.{MOD}.special_ability": "Habilidad Especial",
+        f"key.{MOD}.special_ability": "Rueda de Acciones y Habilidades [H]",
         f"key.{MOD}.mount_beast": "Montar / Bajar de Compañero",
         f"key.{MOD}.quick_swap": "Cambiar Compañero Rápido",
     }
@@ -1372,7 +1372,7 @@ def build_lang():
         f"key.{MOD}.open_ui": "Open PokeTech Menu",
         f"key.{MOD}.toggle_beast": "Deploy / Recall Companion",
         f"key.{MOD}.attack_cmd": "Command Attack!",
-        f"key.{MOD}.special_ability": "Special Ability",
+        f"key.{MOD}.special_ability": "Quick Action & Ability Wheel [H]",
         f"key.{MOD}.mount_beast": "Mount / Dismount Companion",
         f"key.{MOD}.quick_swap": "Quick Swap Companion",
     }

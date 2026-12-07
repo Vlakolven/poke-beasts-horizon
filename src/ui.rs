@@ -476,7 +476,7 @@ pub fn on_client_tick(host: &mut dyn ClientHost) {
         if host.consume_click(crate::ID, crate::KEY_ATTACK) {
             send_list.push(vec![OP_ATTACK_LOOK, sel]);
         }
-        // Key [B] ONLY opens the Quick Order Radial Wheel — no other action on [B]!
+        // Key [H] ONLY opens the Quick Order & Ability Radial Wheel — no other action on [H]!
         if host.consume_click(crate::ID, crate::KEY_SPECIAL) {
             set_screen_mode(ScreenMode::RadialWheel);
             let _ = host.mod_screen_open(crate::ID);
@@ -953,9 +953,9 @@ pub fn render_hud_post(host: &dyn ClientHost, batch: &mut dyn DrawContext) {
             if ab_ready { COL_GOLD } else { COL_VIOLET },
         );
         let ab_label = if ab_ready {
-            format!("✦[B] {}", trunc(b.ability().name(), 19))
+            format!("✦[H] {}", trunc(b.ability().name(), 19))
         } else {
-            format!("⏳[B] {}%", 100 - cs.special_cd_pct)
+            format!("⏳[H] {}%", 100 - cs.special_cd_pct)
         };
         batch.text(&ab_label, [tx + 5.0, 67.0], if ab_ready { 0xFF10_1420 } else { 0xFFFF_FFFF }, !ab_ready);
 
@@ -2003,7 +2003,7 @@ const RECIPES: &[RecipeSpec] = &[
         title: "Báculo Astral",
         count: 1,
         desc1: "Dispara rayo arcano con clic derecho.",
-        desc2: "Reduce 35% el cooldown de habilidades [B].",
+        desc2: "Reduce 35% el cooldown de habilidades [H].",
         ingredients: "1 Oro + 1 Lapislázuli + 1 Palo",
         grid: [' ', 'G', ' ', ' ', 'L', ' ', ' ', 'T', ' '],
         result_code: 'b',
@@ -2065,7 +2065,7 @@ const RECIPES: &[RecipeSpec] = &[
     RecipeSpec {
         title: "Grebas Campeón Alfa",
         count: 1,
-        desc1: "+35% Velocidad y -20% Cooldown [B].",
+        desc1: "+35% Velocidad y -20% Cooldown [H].",
         desc2: "Set Campeón Alfa (solo Oro + Hierro).",
         ingredients: "3 Oro + 4 Hierro",
         grid: ['G', 'G', 'G', 'I', ' ', 'I', 'I', ' ', 'I'],
@@ -2231,7 +2231,7 @@ fn render_tab_guide(batch: &mut dyn DrawContext, l: &Layout, by: f32, bh: f32) {
                 "[R] Menú PokeBeasts",
                 "[G] Sacar / Guardar bestia",
                 "[V] Atacar al objetivo",
-                "[B] Habilidad Especial",
+                "[H] Rueda Rápida (4 Hab. + Órdenes)",
                 "[M] Montar / Bajar",
                 "[X] Cambio rápido Tag-Swap",
                 "Volar/Nadar: WASD + mira",
@@ -2787,7 +2787,7 @@ pub fn on_screen_key_pressed(key: &str) -> bool {
         return true;
     }
     if cs.screen_mode == ScreenMode::RadialWheel {
-        if key == "key.keyboard.b" {
+        if key == "key.keyboard.h" {
             cs.queue_sound("poke_beasts:ui.close", 0.45, 1.0);
             cs.close_screen_queued = true;
             return true;
@@ -3018,7 +3018,7 @@ fn render_radial_wheel_screen(
     let hub_title = beast_opt.map_or("Sin equipo", |b| b.name.as_str());
     let tw = batch.text_width(hub_title);
     batch.text(hub_title, [cx - tw * 0.5, cy - 11.0], COL_GOLD, true);
-    let tip = "[1-4] Hab · [B] Cerrar";
+    let tip = "[1-4] Hab · [H] Cerrar";
     let tip_w = batch.text_width(tip);
     batch.text(tip, [cx - tip_w * 0.5, cy + 3.0], COL_MUTED, false);
 }

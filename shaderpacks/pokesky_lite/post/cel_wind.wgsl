@@ -1,8 +1,10 @@
 // PokeSky Lite v2.2 — Edge-preserving bilateral cartoon smoother (Zelda painterly look),
 // Toggleable grouped-shape & character ink outlines (never per-block grid!), Hyrule aerial mist,
 // and visible 3D world-space flowing wind ribbons & drifting sunlit wind motes!
+override realistic_textures: bool = false;
 override cartoon_textures: bool = true;
 override cel_shading: f32 = 0.88;
+override contact_shadows: bool = true;
 override enable_outlines: bool = true;
 override ink_outlines: f32 = 0.80;
 override botw_mist: f32 = 0.55;
@@ -35,7 +37,8 @@ fn post(input: PostInput) -> vec4<f32> {
     var dd = scene_dist;
     var dr_raw = input.depth;
     var dd_raw = input.depth;
-    let need_neighbors = input.depth > 0.00001 && ((cartoon_textures && cel_shading > 0.001) || (enable_outlines && ink_outlines > 0.001));
+    let use_cartoon = cartoon_textures && !realistic_textures;
+    let need_neighbors = input.depth > 0.00001 && ((use_cartoon && cel_shading > 0.001) || contact_shadows || (enable_outlines && ink_outlines > 0.001));
     if need_neighbors {
         let dl_raw = depth_at(uv_l);
         dr_raw = depth_at(uv_r);
@@ -47,8 +50,35 @@ fn post(input: PostInput) -> vec4<f32> {
         dd = linear_dist(uv_d, dd_raw);
     }
 
-    // 1) Fast 4-tap edge-preserving bilateral cartoon smoother (removes residual pixel grain on blocks & mob skins!)
-    if cartoon_textures && cel_shading > 0.001 && input.depth > 0.00001 && scene_dist < 42.0 {
+    // 0) Soft contact shadows under entities, creatures & block corners (4 wide depth taps, ~0 FPS cost!)
+    if contact_shadows && input.depth > 0.00001 && scene_dist < 42.0 {
+        let rad = clamp(4.0 / max(scene_dist, 1.5), 1.5, 6.0);
+        let off = px * rad;
+        let c1 = linear_dist(input.uv + vec2<f32>(off.x, -off.y), depth_at(input.uv + vec2<f32>(off.x, -off.y)));
+        let c2 = linear_dist(input.uv + vec2<f32>(-off.x, -off.y), depth_at(input.uv + vec2<f32>(-off.x, -off.y)));
+        let c3 = linear_dist(input.uv + vec2<f32>(0.0, -off.y * 1.4), depth_at(input.uv + vec2<f32>(0.0, -off.y * 1.4)));
+        let c4 = linear_dist(input.uv + vec2<f32>(off.x, off.y), depth_at(input.uv + vec2<f32>(off.x, off.y)));
+
+        // Nearby occluders slightly closer than the current ground/wall surface cast soft grounded contact AO!
+        var occ = 0.0;
+        for (var k = 0; k < 4; k++) {
+            var sd = c1;
+            if k == 1 { sd = c2; }
+            if k == 2 { sd = c3; }
+            if k == 3 { sd = c4; }
+            let diff = scene_dist - sd;
+            if diff > 0.06 && diff < 1.65 {
+                occ += smoothstep(1.65, 0.12, diff);
+            }
+        }
+        let ao_fade = 1.0 - smoothstep(18.0, 40.0, scene_dist);
+        let contact_ao = clamp(occ * 0.115 * ao_fade, 0.0, 0.38);
+        let ao_tint = mix(vec3<f32>(0.76, 0.82, 0.96), vec3<f32>(0.80, 0.80, 0.84), select(0.0, 1.0, realistic_textures));
+        col *= mix(vec3<f32>(1.0), ao_tint * (1.0 - contact_ao), contact_ao * 1.35);
+    }
+
+    // 1) Fast 4-tap edge-preserving bilateral cartoon smoother (skipped when Realistic Textures is ON!)
+    if use_cartoon && cel_shading > 0.001 && input.depth > 0.00001 && scene_dist < 42.0 {
         let cl = max(textureSampleLevel(previous, nearest_sampler, uv_l, 0.0).rgb, vec3<f32>(0.0));
         let cr = max(textureSampleLevel(previous, nearest_sampler, uv_r, 0.0).rgb, vec3<f32>(0.0));
         let cu = max(textureSampleLevel(previous, nearest_sampler, uv_u, 0.0).rgb, vec3<f32>(0.0));

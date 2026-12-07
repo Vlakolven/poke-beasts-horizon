@@ -90,7 +90,7 @@ impl Hooks for PokeBeastsMod {
                 .context(KeyConflictContext::InGame),
         );
         r.register_key_mapping(
-            KeyRegistration::new(KEY_SPECIAL, "key.keyboard.b")
+            KeyRegistration::new(KEY_SPECIAL, "key.keyboard.h")
                 .label("key.poke_beasts.special_ability")
                 .context(KeyConflictContext::InGame),
         );

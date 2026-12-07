@@ -3423,6 +3423,24 @@ pub fn on_level_tick_post(host: &mut dyn ServerHost, level: LevelRef) {
 
     // 1) Compute average/max beast level of online players for wild monster scaling!
     let online_players = host.players().server_players();
+    // Dynamic handheld glow for Astral Staff (feeds PokeSky Lite [[particle_lights]] in real time!)
+    for &p in &online_players {
+        let p_ent = p.entity();
+        if p_ent.level(host) != Some(level) {
+            continue;
+        }
+        let pliv = LivingRef::new(p_ent);
+        let holding_staff = pliv.hand_item(host, Hand::Main).is_some_and(|s| s.item() == keys.astral_staff)
+            || pliv.hand_item(host, Hand::Off).is_some_and(|s| s.item() == keys.astral_staff);
+        if holding_staff
+            && let Some(eye) = p_ent.eye_position(host)
+            && let Some(rot) = p_ent.rotation(host)
+        {
+            let dir = look_direction(rot[0], rot[1]);
+            let pt = [eye[0] + dir[0] * 0.85, eye[1] - 0.15 + dir[1] * 0.55, eye[2] + dir[2] * 0.85];
+            let _ = level.send_particles(host, &ParticleOptions::simple(keys.p_end_rod), None, pt, [0.05, 0.05, 0.05], 0.0, 1);
+        }
+    }
     let max_party_lv: u16 = {
         let st = state().lock().unwrap();
         online_players

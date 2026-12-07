@@ -388,7 +388,7 @@ fn draw_orbit_shard(
     draw.push();
     let p = [x / 16.0, y / 16.0, z / 16.0];
     draw.rotate_about([0.0, 1.0, 0.0], angle.to_degrees() * 1.5, p);
-    draw.rotate_about([1.0, 0.0, 1.0], 24.0, p);
+    draw.rotate_about([0.7071, 0.0, 0.7071], 24.0, p);
     draw_box(draw, [x - sz, y - sz * 1.5, z - sz], [x + sz, y + sz * 1.5, z + sz], tex, tint);
     draw.pop();
 }
@@ -428,7 +428,7 @@ impl EntityRenderer for CreatureRenderer {
                         ((prog - 0.3) / 0.7 * std::f32::consts::PI).sin() * 0.62
                     };
                     draw.translate([0.0, wave * 0.18, -lunge]);
-                    draw.rotate_about([1.0, 0.0, 0.0], lunge * 28.0, [0.0, 0.5, 0.0]);
+                    draw.rotate_about([1.0, 0.0, 0.0], -lunge * 20.0, [0.0, 0.5, 0.0]);
                 }
                 1 => {
                     // Slash / Wing Strike: snappy yaw twist + roll + forward burst
@@ -442,7 +442,7 @@ impl EntityRenderer for CreatureRenderer {
                     if prog < 0.65 {
                         let lift = (prog / 0.65 * std::f32::consts::PI).sin();
                         draw.translate([0.0, lift * 0.58, -lift * 0.22]);
-                        draw.rotate_about([1.0, 0.0, 0.0], -lift * 22.0, [0.0, 0.5, 0.0]);
+                        draw.rotate_about([1.0, 0.0, 0.0], lift * 18.0, [0.0, 0.5, 0.0]);
                     } else {
                         let impact = ((prog - 0.65) / 0.35 * std::f32::consts::PI).sin();
                         draw.scale([1.0 + impact * 0.16, 1.0 - impact * 0.16, 1.0 + impact * 0.16]);
@@ -451,7 +451,7 @@ impl EntityRenderer for CreatureRenderer {
                 _ => {
                     // Breath / Roar / Nova: rear up + pulsing energy swell
                     let pulse = 1.0 + wave * 0.12 + (prog * 18.0).sin().abs() * 0.04 * wave;
-                    draw.rotate_about([1.0, 0.0, 0.0], -wave * 24.0, [0.0, 0.4, 0.0]);
+                    draw.rotate_about([1.0, 0.0, 0.0], wave * 22.0, [0.0, 0.4, 0.0]);
                     draw.scale([pulse, pulse, pulse]);
                 }
             }
@@ -496,20 +496,20 @@ impl EntityRenderer for CreatureRenderer {
                 draw_leg_2seg(draw, [4.0, 17.5, 7.2], leg_swing, [2.6, 0.0, 5.8], [5.4, 17.8, 8.6], 2.4, fur, hoof, None, tint);
 
                 // Naturally sloped giraffe torso (tall front shoulders -> tapered hindquarters)
-                draw_box_rot(draw, [0.0, 21.0, 0.0], -10.0, [1.0, 0.0, 0.0], [-5.8, 17.0, -10.5], [5.8, 27.6 + breath, 10.2], fur, tint);
-                draw_box_rot(draw, [0.0, 21.0, 0.0], -10.0, [1.0, 0.0, 0.0], [-4.5, 16.0, -8.2], [4.5, 18.0, 8.0], belly, tint);
+                draw_box_rot(draw, [0.0, 21.0, 0.0], 10.0, [1.0, 0.0, 0.0], [-5.8, 17.0, -10.5], [5.8, 27.6 + breath, 10.2], fur, tint);
+                draw_box_rot(draw, [0.0, 21.0, 0.0], 10.0, [1.0, 0.0, 0.0], [-4.5, 16.0, -8.2], [4.5, 18.0, 8.0], belly, tint);
                 draw_box(draw, [-4.9, 25.5, -10.2], [4.9, 30.2 + breath, -3.5], fur, tint);
 
-                // Angled 15° soaring neck + bristly dorsal mane along its spine!
+                // Angled 14° forward-soaring neck + bristly dorsal mane along its spine!
                 draw.push();
-                draw.rotate_about([1.0, 0.0, 0.0], 14.0, [0.0, 27.5 / 16.0, -8.0 / 16.0]);
+                draw.rotate_about([1.0, 0.0, 0.0], -14.0, [0.0, 27.5 / 16.0, -8.0 / 16.0]);
                 draw_box(draw, [-3.2, 26.5, -11.2], [3.2, 38.0, -5.2], fur, tint);
                 draw_box(draw, [-2.5, 37.5, -10.6], [2.5, 48.0, -5.8], fur, tint);
                 draw_box(draw, [-0.9, 28.0, -5.6], [0.9, 47.4, -3.8], mane, tint);
 
                 // Sculpted giraffe head + flared muzzle + dark nose + inner-pink ears + tufted ossicones
                 draw.rotate_about([0.0, 1.0, 0.0], head_yaw, [0.0, 47.0 / 16.0, -8.2 / 16.0]);
-                draw.rotate_about([1.0, 0.0, 0.0], -14.0 + head_pitch * 0.5, [0.0, 47.0 / 16.0, -8.2 / 16.0]);
+                draw.rotate_about([1.0, 0.0, 0.0], 14.0 + head_pitch * 0.5, [0.0, 47.0 / 16.0, -8.2 / 16.0]);
                 draw_head_box(draw, [-3.3, 45.2, -13.5], [3.3, 51.4, -5.6], fur, face, tint);
                 draw_box(draw, [-2.3, 45.6, -18.8], [2.3, 49.0, -13.2], fur, tint);
                 draw_box(draw, [-1.9, 45.2, -18.2], [1.9, 46.2, -13.5], belly, tint);
@@ -523,7 +523,10 @@ impl EntityRenderer for CreatureRenderer {
                 draw_ear(draw, [3.3, 49.5, -7.8], -24.0, [3.2, 48.6, -8.6], [6.8, 50.6, -7.0], fur, pink_ear, tint);
                 draw.pop();
 
-                draw_tail_3seg(draw, [0.0, 22.0, 9.8], [0.0, 0.0, 1.0], age, 0.14, 12.0, 4.2, [0.9, 0.9], fur, hoof, 1.8, tint);
+                draw.push();
+                draw.rotate_about([1.0, 0.0, 0.0], 62.0, [0.0, 22.0 / 16.0, 9.8 / 16.0]);
+                draw_tail_3seg(draw, [0.0, 22.0, 9.8], [0.0, 0.0, 1.0], age, 0.14, 10.0, 4.2, [0.9, 0.9], fur, hoof, 1.8, tint);
+                draw.pop();
             }
 
             // =========================================================================
@@ -555,7 +558,7 @@ impl EntityRenderer for CreatureRenderer {
                 draw_box(draw, [-3.2, 14.0, -24.2], [3.2, 17.6, -19.4], ivory, tint);
                 draw_box(draw, [-1.9, 16.2, -25.0], [1.9, 18.2, -23.5], hoof, tint);
                 let jaw = ((age * 0.09).sin().max(0.0)) * 7.0;
-                draw_box_rot(draw, [0.0, 14.2, -19.4], jaw, [1.0, 0.0, 0.0], [-2.5, 12.2, -23.4], [2.5, 14.2, -19.2], fur, tint);
+                draw_box_rot(draw, [0.0, 14.2, -19.4], -jaw, [1.0, 0.0, 0.0], [-2.5, 12.2, -23.4], [2.5, 14.2, -19.2], fur, tint);
                 draw_ear(draw, [-5.0, 22.0, -13.5], 12.0, [-6.8, 21.4, -14.8], [-3.4, 24.8, -12.0], fur, pink_ear, tint);
                 draw_ear(draw, [5.0, 22.0, -13.5], -12.0, [3.4, 21.4, -14.8], [6.8, 24.8, -12.0], fur, pink_ear, tint);
                 draw.pop();
@@ -592,7 +595,7 @@ impl EntityRenderer for CreatureRenderer {
                 draw_box(draw, [-2.8, 14.0, -22.2], [2.8, 16.8, -18.4], belly, tint);
                 draw_box(draw, [-1.5, 15.8, -22.8], [1.5, 17.2, -21.4], hoof, tint);
                 let jaw = ((age * 0.11).sin().max(0.0)) * 9.0;
-                draw_box_rot(draw, [0.0, 14.0, -18.6], jaw, [1.0, 0.0, 0.0], [-2.2, 12.2, -21.6], [2.2, 14.0, -18.2], belly, tint);
+                draw_box_rot(draw, [0.0, 14.0, -18.6], -jaw, [1.0, 0.0, 0.0], [-2.2, 12.2, -21.6], [2.2, 14.0, -18.2], belly, tint);
                 draw_ear(draw, [-4.4, 20.6, -14.0], 14.0, [-5.8, 20.0, -15.0], [-3.0, 23.2, -12.8], fur, pink_ear, tint);
                 draw_ear(draw, [4.4, 20.6, -14.0], -14.0, [3.0, 20.0, -15.0], [5.8, 23.2, -12.8], fur, pink_ear, tint);
                 draw.pop();
@@ -627,7 +630,7 @@ impl EntityRenderer for CreatureRenderer {
                 draw_box(draw, [-2.7, 13.6, -22.2], [2.7, 16.2, -18.4], belly, tint);
                 draw_box(draw, [-1.4, 15.2, -22.8], [1.4, 16.6, -21.4], pink_ear, tint);
                 let jaw = ((age * 0.13).sin().max(0.0)) * 8.0;
-                draw_box_rot(draw, [0.0, 13.6, -18.4], jaw, [1.0, 0.0, 0.0], [-2.1, 11.8, -21.6], [2.1, 13.6, -18.0], belly, tint);
+                draw_box_rot(draw, [0.0, 13.6, -18.4], -jaw, [1.0, 0.0, 0.0], [-2.1, 11.8, -21.6], [2.1, 13.6, -18.0], belly, tint);
                 draw_ear(draw, [-4.2, 20.0, -12.5], 16.0, [-5.4, 19.6, -13.6], [-2.6, 22.8, -11.4], fur, pink_ear, tint);
                 draw_ear(draw, [4.2, 20.0, -12.5], -16.0, [2.6, 19.6, -13.6], [5.4, 22.8, -11.4], fur, pink_ear, tint);
                 draw.pop();
@@ -650,8 +653,8 @@ impl EntityRenderer for CreatureRenderer {
                 draw_box(draw, [-6.8, 3.0, -12.2], [6.8, 10.6 + breath * 0.4, 12.2], sc, tint);
                 draw_box(draw, [-5.4, 2.2, -10.5], [5.4, 4.0, 10.5], ivory, tint);
                 for z in [-9.0_f32, -4.8, -0.6, 3.6, 7.8, 11.2] {
-                    draw_box_rot(draw, [-2.4, 10.5, z], -18.0, [1.0, 0.0, 0.0], [-3.5, 10.2, z - 1.3], [-1.3, 12.9, z + 1.3], sc, tint);
-                    draw_box_rot(draw, [2.4, 10.5, z], -18.0, [1.0, 0.0, 0.0], [1.3, 10.2, z - 1.3], [3.5, 12.9, z + 1.3], sc, tint);
+                    draw_box_rot(draw, [-2.4, 10.5, z], 18.0, [1.0, 0.0, 0.0], [-3.5, 10.2, z - 1.3], [-1.3, 12.9, z + 1.3], sc, tint);
+                    draw_box_rot(draw, [2.4, 10.5, z], 18.0, [1.0, 0.0, 0.0], [1.3, 10.2, z - 1.3], [3.5, 12.9, z + 1.3], sc, tint);
                 }
 
                 // Fierce raised brow ridges + long sculpted snout + 6 interlocking ivory fangs + snapping jaw!
@@ -671,7 +674,7 @@ impl EntityRenderer for CreatureRenderer {
                 }
                 let jaw = ((age * 0.12).sin().max(0.0)) * 15.0;
                 draw.push();
-                draw.rotate_about([1.0, 0.0, 0.0], jaw, [0.0, 5.8 / 16.0, -18.2 / 16.0]);
+                draw.rotate_about([1.0, 0.0, 0.0], -jaw, [0.0, 5.8 / 16.0, -18.2 / 16.0]);
                 draw_box(draw, [-3.8, 3.4, -29.0], [3.8, 6.0, -18.0], sc, tint);
                 draw_box(draw, [-3.0, 5.8, -28.0], [3.0, 6.4, -19.0], pink_ear, tint);
                 draw.pop();
@@ -694,26 +697,26 @@ impl EntityRenderer for CreatureRenderer {
 
                 // Pointed overhanging shark snout + dark mouth cavity + teeth + animated jaw
                 draw_head_box(draw, [-5.2, 5.4 + idle_bob, -20.5], [5.2, 13.4 + idle_bob, -12.0], skin, face, tint);
-                draw_box_rot(draw, [0.0, 10.0 + idle_bob, -20.2], 8.0, [1.0, 0.0, 0.0], [-3.8, 8.4 + idle_bob, -27.2], [3.8, 12.2 + idle_bob, -20.0], skin, tint);
+                draw_box_rot(draw, [0.0, 10.0 + idle_bob, -20.2], -6.0, [1.0, 0.0, 0.0], [-3.8, 8.4 + idle_bob, -27.2], [3.8, 12.2 + idle_bob, -20.0], skin, tint);
                 draw_box(draw, [-2.8, 7.6 + idle_bob, -24.4], [2.8, 8.6 + idle_bob, -20.0], ivory, tint);
-                draw_box_rot(draw, [0.0, 6.8 + idle_bob, -19.5], ((age * 0.14).sin().max(0.0)) * 10.0, [1.0, 0.0, 0.0], [-3.2, 5.0 + idle_bob, -23.8], [3.2, 7.4 + idle_bob, -19.2], belly, tint);
+                draw_box_rot(draw, [0.0, 6.8 + idle_bob, -19.5], -((age * 0.14).sin().max(0.0)) * 10.0, [1.0, 0.0, 0.0], [-3.2, 5.0 + idle_bob, -23.8], [3.2, 7.4 + idle_bob, -19.2], belly, tint);
 
                 // Iconic swept 2-stage dorsal fin + secondary rear dorsal
-                draw_box_rot(draw, [0.0, 14.4 + idle_bob, -3.5], -22.0, [1.0, 0.0, 0.0], [-1.1, 14.0 + idle_bob, -4.2], [1.1, 25.4 + idle_bob, 2.2], skin, tint);
-                draw_box_rot(draw, [0.0, 13.4 + idle_bob, 9.0], -25.0, [1.0, 0.0, 0.0], [-0.7, 13.0 + idle_bob, 8.2], [0.7, 16.5 + idle_bob, 11.4], skin, tint);
-                // Swept hydrodynamic pectoral & pelvic fins
-                draw_box_rot(draw, [-6.0, 6.6 + idle_bob, -6.0], -18.0, [0.0, 0.0, 1.0], [-18.2, 5.6 + idle_bob, -7.2], [-5.8, 7.4 + idle_bob, 1.6], skin, tint);
-                draw_box_rot(draw, [6.0, 6.6 + idle_bob, -6.0], 18.0, [0.0, 0.0, 1.0], [5.8, 5.6 + idle_bob, -7.2], [18.2, 7.4 + idle_bob, 1.6], skin, tint);
-                draw_box_rot(draw, [-4.5, 5.2 + idle_bob, 6.5], -20.0, [0.0, 0.0, 1.0], [-10.0, 4.4 + idle_bob, 5.2], [-4.5, 5.8 + idle_bob, 9.6], skin, tint);
-                draw_box_rot(draw, [4.5, 5.2 + idle_bob, 6.5], 20.0, [0.0, 0.0, 1.0], [4.5, 4.4 + idle_bob, 5.2], [10.0, 5.8 + idle_bob, 9.6], skin, tint);
+                draw_box_rot(draw, [0.0, 14.4 + idle_bob, -3.5], 22.0, [1.0, 0.0, 0.0], [-1.1, 14.0 + idle_bob, -4.2], [1.1, 25.4 + idle_bob, 2.2], skin, tint);
+                draw_box_rot(draw, [0.0, 13.4 + idle_bob, 9.0], 25.0, [1.0, 0.0, 0.0], [-0.7, 13.0 + idle_bob, 8.2], [0.7, 16.5 + idle_bob, 11.4], skin, tint);
+                // Swept hydrodynamic pectoral & pelvic fins (angled downward & outward!)
+                draw_box_rot(draw, [-6.0, 6.6 + idle_bob, -6.0], 16.0, [0.0, 0.0, 1.0], [-18.2, 5.6 + idle_bob, -7.2], [-5.8, 7.4 + idle_bob, 1.6], skin, tint);
+                draw_box_rot(draw, [6.0, 6.6 + idle_bob, -6.0], -16.0, [0.0, 0.0, 1.0], [5.8, 5.6 + idle_bob, -7.2], [18.2, 7.4 + idle_bob, 1.6], skin, tint);
+                draw_box_rot(draw, [-4.5, 5.2 + idle_bob, 6.5], 18.0, [0.0, 0.0, 1.0], [-10.0, 4.4 + idle_bob, 5.2], [-4.5, 5.8 + idle_bob, 9.6], skin, tint);
+                draw_box_rot(draw, [4.5, 5.2 + idle_bob, 6.5], -18.0, [0.0, 0.0, 1.0], [4.5, 4.4 + idle_bob, 5.2], [10.0, 5.8 + idle_bob, 9.6], skin, tint);
 
                 // 2-segment sweeping crescent tail fin!
                 draw.push();
                 draw.rotate_about([0.0, 1.0, 0.0], swim, [0.0, 9.0 / 16.0, 12.5 / 16.0]);
                 draw_box(draw, [-3.4, 6.4 + idle_bob, 12.5], [3.4, 12.0 + idle_bob, 21.8], skin, tint);
                 draw.rotate_about([0.0, 1.0, 0.0], swim * 0.9, [0.0, 9.0 / 16.0, 21.5 / 16.0]);
-                draw_box_rot(draw, [0.0, 9.5 + idle_bob, 21.5], -30.0, [1.0, 0.0, 0.0], [-0.9, 9.0 + idle_bob, 20.5], [0.9, 21.5 + idle_bob, 26.2], skin, tint);
-                draw_box_rot(draw, [0.0, 8.5 + idle_bob, 21.5], 28.0, [1.0, 0.0, 0.0], [-0.9, 1.5 + idle_bob, 20.5], [0.9, 9.2 + idle_bob, 25.0], skin, tint);
+                draw_box_rot(draw, [0.0, 9.5 + idle_bob, 21.5], 30.0, [1.0, 0.0, 0.0], [-0.9, 9.0 + idle_bob, 20.5], [0.9, 21.5 + idle_bob, 26.2], skin, tint);
+                draw_box_rot(draw, [0.0, 8.5 + idle_bob, 21.5], -28.0, [1.0, 0.0, 0.0], [-0.9, 1.5 + idle_bob, 20.5], [0.9, 9.2 + idle_bob, 25.0], skin, tint);
                 draw.pop();
             }
 
@@ -739,7 +742,7 @@ impl EntityRenderer for CreatureRenderer {
                 draw_box(draw, [-3.6, 20.6 + idle_bob, -13.6], [3.6, 22.4 + idle_bob, -7.2], white_fea, tint);
                 // Hooked raptor beak (upper + down-curved tip + lower mandible)
                 draw_box(draw, [-1.5, 16.4 + idle_bob, -17.4], [1.5, 19.2 + idle_bob, -13.0], gold_flame, tint);
-                draw_box_rot(draw, [0.0, 17.2 + idle_bob, -17.0], 34.0, [1.0, 0.0, 0.0], [-1.1, 14.2 + idle_bob, -18.2], [1.1, 17.6 + idle_bob, -16.0], gold_flame, tint);
+                draw_box_rot(draw, [0.0, 17.2 + idle_bob, -17.0], -30.0, [1.0, 0.0, 0.0], [-1.1, 14.2 + idle_bob, -18.2], [1.1, 17.6 + idle_bob, -16.0], gold_flame, tint);
                 draw_box(draw, [-1.1, 15.4 + idle_bob, -16.4], [1.1, 16.6 + idle_bob, -13.0], gold_flame, tint);
                 draw.pop();
 
@@ -799,7 +802,10 @@ impl EntityRenderer for CreatureRenderer {
                 draw_box(draw, [-12.4, 13.2, -15.2], [12.4, 32.4 + breath, 15.2], skin, tint);
                 draw_box(draw, [-10.0, 31.6 + breath, -12.5], [10.0, 35.0 + breath, 11.5], skin, tint);
                 draw_box(draw, [-10.5, 15.0, 14.4], [10.5, 29.5 + breath, 17.0], skin, tint);
-                draw_tail_3seg(draw, [0.0, 25.0, 16.8], [0.0, 0.0, 1.0], age, 0.14, 12.0, 4.4, [1.0, 1.0], skin, hoof, 1.9, tint);
+                draw.push();
+                draw.rotate_about([1.0, 0.0, 0.0], 64.0, [0.0, 25.0 / 16.0, 16.8 / 16.0]);
+                draw_tail_3seg(draw, [0.0, 25.0, 16.8], [0.0, 0.0, 1.0], age, 0.14, 10.0, 4.4, [1.0, 1.0], skin, hoof, 1.9, tint);
+                draw.pop();
 
                 // Domed skull + huge flapping inner-pink ears + 3-segment curling trunk + curved ivory tusks!
                 draw.push();
@@ -830,11 +836,15 @@ impl EntityRenderer for CreatureRenderer {
                 draw_box(draw, [-1.9, 2.6, -30.2], [1.9, 8.0, -26.6], skin, tint);
                 draw.pop();
 
-                // Curved sweeping 3-part ivory tusks!
+                // Curved upward-sweeping 2-part ivory tusks!
                 for sx in [-1.0_f32, 1.0_f32] {
                     let x0 = sx * 5.6;
-                    draw_box_rot(draw, [x0, 18.0, -25.5], -16.0, [1.0, 0.0, 0.0], [x0 - 1.3, 16.4, -33.2], [x0 + 1.3, 19.2, -24.8], ivory, tint);
-                    draw_box_rot(draw, [x0, 18.0, -32.8], -40.0, [1.0, 0.0, 0.0], [x0 - 1.0, 17.5, -38.8], [x0 + 1.0, 19.8, -32.2], ivory, tint);
+                    draw.push();
+                    draw.rotate_about([1.0, 0.0, 0.0], 10.0, [x0 / 16.0, 18.0 / 16.0, -25.5 / 16.0]);
+                    draw_box(draw, [x0 - 1.3, 16.6, -33.0], [x0 + 1.3, 19.2, -24.8], ivory, tint);
+                    draw.rotate_about([1.0, 0.0, 0.0], 24.0, [x0 / 16.0, 18.0 / 16.0, -32.8 / 16.0]);
+                    draw_box(draw, [x0 - 1.0, 17.0, -38.8], [x0 + 1.0, 19.2, -32.2], ivory, tint);
+                    draw.pop();
                 }
                 draw.pop();
             }
@@ -858,10 +868,10 @@ impl EntityRenderer for CreatureRenderer {
                 draw_box(draw, [-3.9, 2.8, -5.3], [3.9, 13.6, -4.2], belly, tint);
                 draw_box(draw, [-3.4, 13.2, -5.1], [3.4, 15.2, -4.1], gold_flame, tint);
 
-                // Articulated flippers with snowy underside
+                // Articulated flippers flared outward!
                 let fl = 16.0 + (age * 0.16).sin() * 11.0;
-                draw_box_rot(draw, [-5.4, 13.6, 0.0], fl, [0.0, 0.0, 1.0], [-7.2, 4.2, -2.6], [-5.2, 14.2, 2.6], body, tint);
-                draw_box_rot(draw, [5.4, 13.6, 0.0], -fl, [0.0, 0.0, 1.0], [5.2, 4.2, -2.6], [7.2, 14.2, 2.6], body, tint);
+                draw_box_rot(draw, [-5.4, 13.6, 0.0], -fl, [0.0, 0.0, 1.0], [-7.2, 4.2, -2.6], [-5.2, 14.2, 2.6], body, tint);
+                draw_box_rot(draw, [5.4, 13.6, 0.0], fl, [0.0, 0.0, 1.0], [5.2, 4.2, -2.6], [7.2, 14.2, 2.6], body, tint);
 
                 draw.push();
                 draw.rotate_about([0.0, 1.0, 0.0], head_yaw, [0.0, 16.0 / 16.0, 0.0]);
@@ -884,9 +894,9 @@ impl EntityRenderer for CreatureRenderer {
                 draw_leg_2seg(draw, [-5.4, 9.5, 5.5], leg_swing, [-8.2, 0.0, 2.6], [-2.6, 9.8, 8.2], 2.2, fur, hoof, None, tint);
                 draw_leg_2seg(draw, [5.4, 9.5, 5.5], -leg_swing, [2.6, 0.0, 2.6], [8.2, 9.8, 8.2], 2.2, fur, hoof, None, tint);
 
-                // Angled 18° muscular silverback torso + sculpted dual pectorals + glistening silverback saddle!
+                // Angled 15° forward-hunched muscular silverback torso + sculpted dual pectorals + silverback saddle!
                 draw.push();
-                draw.rotate_about([1.0, 0.0, 0.0], 18.0, [0.0, 10.0 / 16.0, 4.0 / 16.0]);
+                draw.rotate_about([1.0, 0.0, 0.0], -15.0, [0.0, 10.0 / 16.0, 4.0 / 16.0]);
                 draw_box(draw, [-9.2, 8.0, -5.8], [9.2, 24.0 + breath, 8.4], fur, tint);
                 draw_box(draw, [-7.8, 12.8, 1.4], [7.8, 25.0 + breath, 9.4], back, tint);
                 // Sculpted left/right muscular pectorals + massive shoulder trapezius
@@ -897,8 +907,8 @@ impl EntityRenderer for CreatureRenderer {
 
                 // Huge 2-joint knuckle-walking arms (with animated chest-beating when idle!)
                 let arm_beat = if liv.walk_animation_speed < 0.05 { (age * 0.24).sin().abs() * 20.0 } else { 0.0 };
-                draw_leg_2seg(draw, [-10.5, 21.5, -3.2], -leg_swing * 0.9 - arm_beat, [-14.8, 0.0, -7.2], [-8.0, 22.8, -0.6], 3.4, fur, hoof, None, tint);
-                draw_leg_2seg(draw, [10.5, 21.5, -3.2], leg_swing * 0.9 - arm_beat, [8.0, 0.0, -7.2], [14.8, 22.8, -0.6], 3.4, fur, hoof, None, tint);
+                draw_leg_2seg(draw, [-10.5, 21.5, -3.2], -leg_swing * 0.9 + arm_beat, [-14.8, 0.0, -7.2], [-8.0, 22.8, -0.6], 3.4, fur, hoof, None, tint);
+                draw_leg_2seg(draw, [10.5, 21.5, -3.2], leg_swing * 0.9 + arm_beat, [8.0, 0.0, -7.2], [14.8, 22.8, -0.6], 3.4, fur, hoof, None, tint);
 
                 // Iconic silverback head: prominent sagittal crest + heavy overhanging brow + sculpted snout/jaw!
                 draw.push();
@@ -931,7 +941,10 @@ impl EntityRenderer for CreatureRenderer {
                 draw_box(draw, [-10.2, 11.8, -10.8], [10.2, 26.8 + breath, -2.5], hide, tint);
                 draw_box(draw, [-9.8, 11.8, 2.2], [9.8, 25.4 + breath, 10.4], hide, tint);
                 draw_box(draw, [-7.6, 24.2 + breath, -12.0], [7.6, 28.0 + breath, -4.2], hide, tint);
-                draw_tail_3seg(draw, [0.0, 19.5, 12.6], [0.0, 0.0, 1.0], age, 0.16, 12.0, 3.6, [0.9, 0.9], hide, hoof, 1.6, tint);
+                draw.push();
+                draw.rotate_about([1.0, 0.0, 0.0], 62.0, [0.0, 19.5 / 16.0, 12.6 / 16.0]);
+                draw_tail_3seg(draw, [0.0, 19.5, 12.6], [0.0, 0.0, 1.0], age, 0.16, 10.0, 3.6, [0.9, 0.9], hide, hoof, 1.6, tint);
+                draw.pop();
 
                 // Heavy armored head + sweeping curved 2-stage front horn + rear horn + cupped ears
                 draw.push();
@@ -939,10 +952,10 @@ impl EntityRenderer for CreatureRenderer {
                 draw_head_box(draw, [-6.4, 12.0, -23.6], [6.4, 23.6, -11.8], hide, face, tint);
                 draw_box(draw, [-4.8, 12.2, -29.2], [4.8, 19.0, -22.6], hide, tint);
                 draw_box(draw, [-3.8, 11.4, -28.0], [3.8, 13.0, -22.0], hoof, tint);
-                // Curved angled ivory horns!
-                draw_box_rot(draw, [0.0, 18.8, -27.2], -12.0, [1.0, 0.0, 0.0], [-2.1, 18.4, -29.2], [2.1, 25.6, -25.0], ivory, tint);
-                draw_box_rot(draw, [0.0, 25.2, -28.0], -26.0, [1.0, 0.0, 0.0], [-1.3, 24.4, -29.6], [1.3, 31.4, -26.4], ivory, tint);
-                draw_box_rot(draw, [0.0, 19.4, -23.0], -8.0, [1.0, 0.0, 0.0], [-1.5, 19.0, -24.5], [1.5, 25.2, -21.5], ivory, tint);
+                // Curved back-swept ivory horns!
+                draw_box_rot(draw, [0.0, 18.8, -27.2], 10.0, [1.0, 0.0, 0.0], [-2.1, 18.4, -29.2], [2.1, 25.6, -25.0], ivory, tint);
+                draw_box_rot(draw, [0.0, 25.0, -26.2], 24.0, [1.0, 0.0, 0.0], [-1.3, 24.2, -27.8], [1.3, 31.0, -24.6], ivory, tint);
+                draw_box_rot(draw, [0.0, 19.4, -23.0], 10.0, [1.0, 0.0, 0.0], [-1.5, 19.0, -24.5], [1.5, 25.2, -21.5], ivory, tint);
                 draw_ear(draw, [-5.6, 23.4, -14.0], 18.0, [-7.0, 22.8, -15.2], [-4.2, 27.6, -12.6], hide, pink_ear, tint);
                 draw_ear(draw, [5.6, 23.4, -14.0], -18.0, [4.2, 22.8, -15.2], [7.0, 27.6, -12.6], hide, pink_ear, tint);
                 draw.pop();
@@ -961,8 +974,8 @@ impl EntityRenderer for CreatureRenderer {
                 draw_box(draw, [-6.0, 5.6 + idle_bob, 8.8], [6.0, 15.2 + idle_bob, 16.5], skin, tint);
                 // Iconic snowy white belly + side flank swoops + grey dorsal saddle patch!
                 draw_box(draw, [-6.2, 3.6 + idle_bob, -14.0], [6.2, 6.8 + idle_bob, 10.0], belly, tint);
-                draw_box_rot(draw, [-7.6, 8.5 + idle_bob, 3.0], -22.0, [1.0, 0.0, 0.0], [-8.1, 6.2 + idle_bob, -1.5], [-7.2, 10.6 + idle_bob, 7.8], belly, tint);
-                draw_box_rot(draw, [7.6, 8.5 + idle_bob, 3.0], -22.0, [1.0, 0.0, 0.0], [7.2, 6.2 + idle_bob, -1.5], [8.1, 10.6 + idle_bob, 7.8], belly, tint);
+                draw_box_rot(draw, [-7.6, 8.5 + idle_bob, 3.0], 18.0, [1.0, 0.0, 0.0], [-8.1, 6.2 + idle_bob, -1.5], [-7.2, 10.6 + idle_bob, 7.8], belly, tint);
+                draw_box_rot(draw, [7.6, 8.5 + idle_bob, 3.0], 18.0, [1.0, 0.0, 0.0], [7.2, 6.2 + idle_bob, -1.5], [8.1, 10.6 + idle_bob, 7.8], belly, tint);
                 draw_box(draw, [-5.6, 16.4 + idle_bob, 1.5], [5.6, 17.6 + idle_bob, 7.5], saddle, tint);
 
                 // Rounded glossy head + white chin + iconic crisp white eye patches
@@ -971,10 +984,10 @@ impl EntityRenderer for CreatureRenderer {
                 draw_box(draw, [-7.0, 10.6 + idle_bob, -22.0], [-6.2, 13.2 + idle_bob, -16.2], belly, tint);
                 draw_box(draw, [6.2, 10.6 + idle_bob, -22.0], [7.0, 13.2 + idle_bob, -16.2], belly, tint);
 
-                // Towering swept dorsal fin + wide paddle flippers
-                draw_box_rot(draw, [0.0, 17.0 + idle_bob, -3.5], -16.0, [1.0, 0.0, 0.0], [-1.3, 16.4 + idle_bob, -4.5], [1.3, 33.0 + idle_bob, 2.5], skin, tint);
-                draw_box_rot(draw, [-7.6, 6.6 + idle_bob, -5.0], -14.0, [0.0, 0.0, 1.0], [-20.0, 5.2 + idle_bob, -8.5], [-7.4, 7.8 + idle_bob, 2.8], skin, tint);
-                draw_box_rot(draw, [7.6, 6.6 + idle_bob, -5.0], 14.0, [0.0, 0.0, 1.0], [7.4, 5.2 + idle_bob, -8.5], [20.0, 7.8 + idle_bob, 2.8], skin, tint);
+                // Towering back-swept dorsal fin + wide downward-angled paddle flippers
+                draw_box_rot(draw, [0.0, 17.0 + idle_bob, -3.5], 18.0, [1.0, 0.0, 0.0], [-1.3, 16.4 + idle_bob, -4.5], [1.3, 33.0 + idle_bob, 2.5], skin, tint);
+                draw_box_rot(draw, [-7.6, 6.6 + idle_bob, -5.0], 14.0, [0.0, 0.0, 1.0], [-20.0, 5.2 + idle_bob, -8.5], [-7.4, 7.8 + idle_bob, 2.8], skin, tint);
+                draw_box_rot(draw, [7.6, 6.6 + idle_bob, -5.0], -14.0, [0.0, 0.0, 1.0], [7.4, 5.2 + idle_bob, -8.5], [20.0, 7.8 + idle_bob, 2.8], skin, tint);
 
                 // Powerful up-and-down swimming 2-segment tail + wide horizontal crescent flukes!
                 draw.push();
@@ -1036,11 +1049,11 @@ impl EntityRenderer for CreatureRenderer {
                 draw.rotate_about([0.0, 1.0, 0.0], head_yaw, [0.0, (17.5 + idle_bob) / 16.0, -7.2 / 16.0]);
                 draw_head_box(draw, [-3.9, 15.2 + idle_bob, -14.6], [3.9, 22.6 + idle_bob, -6.6], fea, face, tint);
                 draw_box(draw, [-1.5, 16.8 + idle_bob, -18.8], [1.5, 19.6 + idle_bob, -14.4], gold_flame, tint);
-                draw_box_rot(draw, [0.0, 17.5 + idle_bob, -18.4], 32.0, [1.0, 0.0, 0.0], [-1.0, 15.0 + idle_bob, -19.4], [1.0, 17.8 + idle_bob, -17.4], gold_flame, tint);
-                // Swept multi-plume flame crown
-                draw_box_rot(draw, [0.0, 22.4 + idle_bob, -10.5], -22.0, [1.0, 0.0, 0.0], [-1.3, 22.0 + idle_bob, -12.0], [1.3, 30.2 + idle_bob, -8.2], gold_flame, tint);
-                draw_box_rot(draw, [-2.4, 21.8 + idle_bob, -9.0], -28.0, [1.0, 0.0, 0.0], [-3.6, 21.2 + idle_bob, -10.2], [-1.4, 27.6 + idle_bob, -7.4], lava_core, tint);
-                draw_box_rot(draw, [2.4, 21.8 + idle_bob, -9.0], -28.0, [1.0, 0.0, 0.0], [1.4, 21.2 + idle_bob, -10.2], [3.6, 27.6 + idle_bob, -7.4], lava_core, tint);
+                draw_box_rot(draw, [0.0, 17.5 + idle_bob, -18.4], -30.0, [1.0, 0.0, 0.0], [-1.0, 15.0 + idle_bob, -19.4], [1.0, 17.8 + idle_bob, -17.4], gold_flame, tint);
+                // Swept multi-plume flame crown (angled backward!)
+                draw_box_rot(draw, [0.0, 22.4 + idle_bob, -10.5], 22.0, [1.0, 0.0, 0.0], [-1.3, 22.0 + idle_bob, -12.0], [1.3, 30.2 + idle_bob, -8.2], gold_flame, tint);
+                draw_box_rot(draw, [-2.4, 21.8 + idle_bob, -9.0], 28.0, [1.0, 0.0, 0.0], [-3.6, 21.2 + idle_bob, -10.2], [-1.4, 27.6 + idle_bob, -7.4], lava_core, tint);
+                draw_box_rot(draw, [2.4, 21.8 + idle_bob, -9.0], 28.0, [1.0, 0.0, 0.0], [1.4, 21.2 + idle_bob, -10.2], [3.6, 27.6 + idle_bob, -7.4], lava_core, tint);
                 draw.pop();
 
                 // Massive 3-tier blazing crimson-gold feathered wings!
@@ -1081,15 +1094,15 @@ impl EntityRenderer for CreatureRenderer {
                 }
                 draw.pop();
 
-                // Swaying tattered cape panels behind the wraith
+                // Swaying tattered cape panels billowing BEHIND the wraith
                 let cloak_sway = 10.0 + (age * 0.16).sin() * 8.0;
-                draw_box_rot(draw, [0.0, 29.0, 3.8], cloak_sway, [1.0, 0.0, 0.0], [-2.2, 8.0, 3.4], [2.2, 29.5, 4.8], body, tint);
-                draw_box_rot(draw, [-4.0, 29.0, 3.8], cloak_sway + 4.0, [1.0, 0.0, 0.0], [-6.2, 11.0, 3.2], [-2.5, 29.5, 4.6], body, tint);
-                draw_box_rot(draw, [4.0, 29.0, 3.8], cloak_sway + 4.0, [1.0, 0.0, 0.0], [2.5, 11.0, 3.2], [6.2, 29.5, 4.6], body, tint);
+                draw_box_rot(draw, [0.0, 29.0, 3.8], -cloak_sway, [1.0, 0.0, 0.0], [-2.2, 8.0, 3.4], [2.2, 29.5, 4.8], body, tint);
+                draw_box_rot(draw, [-4.0, 29.0, 3.8], -(cloak_sway + 4.0), [1.0, 0.0, 0.0], [-6.2, 11.0, 3.2], [-2.5, 29.5, 4.6], body, tint);
+                draw_box_rot(draw, [4.0, 29.0, 3.8], -(cloak_sway + 4.0), [1.0, 0.0, 0.0], [2.5, 11.0, 3.2], [6.2, 29.5, 4.6], body, tint);
 
-                // Long 2-joint slashing arms ending in glowing void scythe claws (`void_glow`!)
-                draw_leg_2seg(draw, [-6.6, 29.5, 0.0], -leg_swing * 0.9 - 26.0, [-8.6, 8.5, -2.0], [-5.2, 29.8, 2.0], 2.8, body, void_glow, Some(void_glow), tint);
-                draw_leg_2seg(draw, [6.6, 29.5, 0.0], leg_swing * 0.9 - 26.0, [5.2, 8.5, -2.0], [8.6, 29.8, 2.0], 2.8, body, void_glow, Some(void_glow), tint);
+                // Long 2-joint slashing arms reaching FORWARD with glowing void scythe claws!
+                draw_leg_2seg(draw, [-6.6, 29.5, 0.0], -leg_swing * 0.9 + 26.0, [-8.6, 8.5, -2.0], [-5.2, 29.8, 2.0], 2.8, body, void_glow, Some(void_glow), tint);
+                draw_leg_2seg(draw, [6.6, 29.5, 0.0], leg_swing * 0.9 + 26.0, [5.2, 8.5, -2.0], [8.6, 29.8, 2.0], 2.8, body, void_glow, Some(void_glow), tint);
 
                 // Hooded wraith mask + swept jagged void crown horns (`void_glow`)
                 draw.push();
@@ -1117,11 +1130,11 @@ impl EntityRenderer for CreatureRenderer {
                 draw_box(draw, [-6.8, 8.4 + idle_bob, -10.8], [6.8, 19.8 + idle_bob, 10.8], sc, tint);
                 draw_box(draw, [-5.0, 7.8 + idle_bob, -9.2], [5.0, 10.2 + idle_bob, 9.2], lava_core, tint);
                 for z in [-8.0_f32, -3.4, 1.2, 5.8, 9.6] {
-                    draw_box_rot(draw, [0.0, 19.6 + idle_bob, z], -24.0, [1.0, 0.0, 0.0], [-1.3, 19.2 + idle_bob, z - 1.3], [1.3, 24.4 + idle_bob, z + 1.3], lava_core, tint);
+                    draw_box_rot(draw, [0.0, 19.6 + idle_bob, z], 24.0, [1.0, 0.0, 0.0], [-1.3, 19.2 + idle_bob, z - 1.3], [1.3, 24.4 + idle_bob, z + 1.3], lava_core, tint);
                 }
 
-                // Angled dragon neck + sculpted horned head + snapping fanged fiery jaw!
-                draw_box_rot(draw, [0.0, 18.0 + idle_bob, -10.0], 22.0, [1.0, 0.0, 0.0], [-3.8, 17.2 + idle_bob, -14.8], [3.8, 28.6 + idle_bob, -8.2], sc, tint);
+                // Forward-angled dragon neck + sculpted horned head + snapping fanged fiery jaw!
+                draw_box_rot(draw, [0.0, 18.0 + idle_bob, -10.0], -22.0, [1.0, 0.0, 0.0], [-3.8, 17.2 + idle_bob, -14.8], [3.8, 28.6 + idle_bob, -8.2], sc, tint);
                 draw.push();
                 draw.rotate_about([0.0, 1.0, 0.0], head_yaw, [0.0, (25.0 + idle_bob) / 16.0, -13.0 / 16.0]);
                 draw_head_box(draw, [-4.8, 22.4 + idle_bob, -23.2], [4.8, 30.8 + idle_bob, -13.4], sc, face, tint);
@@ -1130,10 +1143,10 @@ impl EntityRenderer for CreatureRenderer {
                 draw_box(draw, [-3.0, 23.4 + idle_bob, -28.0], [-2.2, 24.6 + idle_bob, -26.8], ivory, tint);
                 draw_box(draw, [2.2, 23.4 + idle_bob, -28.0], [3.0, 24.6 + idle_bob, -26.8], ivory, tint);
                 let jaw = ((age * 0.14).sin().max(0.0)) * 12.0;
-                draw_box_rot(draw, [0.0, 24.2 + idle_bob, -22.8], jaw, [1.0, 0.0, 0.0], [-2.8, 22.0 + idle_bob, -28.4], [2.8, 24.2 + idle_bob, -22.6], sc, tint);
+                draw_box_rot(draw, [0.0, 24.2 + idle_bob, -22.8], -jaw, [1.0, 0.0, 0.0], [-2.8, 22.0 + idle_bob, -28.4], [2.8, 24.2 + idle_bob, -22.6], sc, tint);
                 // Swept backwards volcanic horns
-                draw_box_rot(draw, [-3.8, 30.6 + idle_bob, -15.0], -32.0, [1.0, 0.0, 0.0], [-4.8, 30.2 + idle_bob, -16.6], [-2.6, 38.2 + idle_bob, -13.4], lava_core, tint);
-                draw_box_rot(draw, [3.8, 30.6 + idle_bob, -15.0], -32.0, [1.0, 0.0, 0.0], [2.6, 30.2 + idle_bob, -16.6], [4.8, 38.2 + idle_bob, -13.4], lava_core, tint);
+                draw_box_rot(draw, [-3.8, 30.6 + idle_bob, -15.0], 32.0, [1.0, 0.0, 0.0], [-4.8, 30.2 + idle_bob, -16.6], [-2.6, 38.2 + idle_bob, -13.4], lava_core, tint);
+                draw_box_rot(draw, [3.8, 30.6 + idle_bob, -15.0], 32.0, [1.0, 0.0, 0.0], [2.6, 30.2 + idle_bob, -16.6], [4.8, 38.2 + idle_bob, -13.4], lava_core, tint);
                 draw.pop();
 
                 // 3-tier fiery wyvern wings + 3-segment spaded lava tail!
@@ -1206,8 +1219,8 @@ impl EntityRenderer for CreatureRenderer {
                 draw.rotate_about([0.0, 1.0, 0.0], head_yaw, [0.0, (18.5 + idle_bob) / 16.0, -10.8 / 16.0]);
                 draw_head_box(draw, [-4.6, 15.2 + idle_bob, -19.2], [4.6, 24.6 + idle_bob, -10.2], fea, face, tint);
                 draw_box(draw, [-1.9, 17.0 + idle_bob, -23.8], [1.9, 20.4 + idle_bob, -19.0], gold_flame, tint);
-                draw_box_rot(draw, [0.0, 17.8 + idle_bob, -23.4], 32.0, [1.0, 0.0, 0.0], [-1.3, 15.0 + idle_bob, -24.5], [1.3, 18.2 + idle_bob, -22.2], gold_flame, tint);
-                draw_box_rot(draw, [0.0, 24.4 + idle_bob, -14.0], -22.0, [1.0, 0.0, 0.0], [-1.5, 24.0 + idle_bob, -16.5], [1.5, 30.2 + idle_bob, -11.2], gold_flame, tint);
+                draw_box_rot(draw, [0.0, 17.8 + idle_bob, -23.4], -30.0, [1.0, 0.0, 0.0], [-1.3, 15.0 + idle_bob, -24.5], [1.3, 18.2 + idle_bob, -22.2], gold_flame, tint);
+                draw_box_rot(draw, [0.0, 24.4 + idle_bob, -14.0], 22.0, [1.0, 0.0, 0.0], [-1.5, 24.0 + idle_bob, -16.5], [1.5, 30.2 + idle_bob, -11.2], gold_flame, tint);
                 draw_box_rot(draw, [-4.8, 23.0 + idle_bob, -13.0], 24.0, [0.0, 0.0, 1.0], [-6.4, 22.6 + idle_bob, -14.8], [-4.0, 28.2 + idle_bob, -11.4], gold_flame, tint);
                 draw_box_rot(draw, [4.8, 23.0 + idle_bob, -13.0], -24.0, [0.0, 0.0, 1.0], [4.0, 22.6 + idle_bob, -14.8], [6.4, 28.2 + idle_bob, -11.4], gold_flame, tint);
                 draw.pop();
@@ -1237,12 +1250,12 @@ impl EntityRenderer for CreatureRenderer {
                 draw_box(draw, [-7.8, 9.2 + idle_bob, -12.6], [7.8, 21.8 + idle_bob, 12.6], cry, tint);
                 draw_box(draw, [-6.0, 8.4 + idle_bob, -10.8], [6.0, 11.2 + idle_bob, 10.8], ice_glow, tint);
                 for (z, h) in [(-9.5_f32, 28.0), (-3.5, 30.8), (2.5, 29.2), (8.5, 26.8)] {
-                    draw_box_rot(draw, [0.0, 21.5 + idle_bob, z], -22.0, [1.0, 0.0, 0.0], [-1.7, 21.0 + idle_bob, z - 1.9], [1.7, h + idle_bob, z + 1.9], ice_glow, tint);
+                    draw_box_rot(draw, [0.0, 21.5 + idle_bob, z], 22.0, [1.0, 0.0, 0.0], [-1.7, 21.0 + idle_bob, z - 1.9], [1.7, h + idle_bob, z + 1.9], ice_glow, tint);
                 }
 
-                // Graceful S-curved 2-segment neck + regal dragon skull + articulated fanged jaw + 4 swept prism horns!
-                draw_box_rot(draw, [0.0, 19.5 + idle_bob, -11.5], 24.0, [1.0, 0.0, 0.0], [-4.0, 18.8 + idle_bob, -16.8], [4.0, 27.0 + idle_bob, -9.8], cry, tint);
-                draw_box_rot(draw, [0.0, 26.5 + idle_bob, -15.0], 8.0, [1.0, 0.0, 0.0], [-3.6, 25.5 + idle_bob, -19.2], [3.6, 33.4 + idle_bob, -12.8], cry, tint);
+                // Graceful forward-angled 2-segment neck + regal dragon skull + articulated fanged jaw + 4 swept prism horns!
+                draw_box_rot(draw, [0.0, 19.5 + idle_bob, -11.5], -22.0, [1.0, 0.0, 0.0], [-4.0, 18.8 + idle_bob, -16.8], [4.0, 27.0 + idle_bob, -9.8], cry, tint);
+                draw_box_rot(draw, [0.0, 26.5 + idle_bob, -15.0], -10.0, [1.0, 0.0, 0.0], [-3.6, 25.5 + idle_bob, -19.2], [3.6, 33.4 + idle_bob, -12.8], cry, tint);
                 draw.push();
                 draw.rotate_about([0.0, 1.0, 0.0], head_yaw, [0.0, (29.0 + idle_bob) / 16.0, -16.5 / 16.0]);
                 draw_head_box(draw, [-5.2, 25.4 + idle_bob, -27.2], [5.2, 34.8 + idle_bob, -16.6], cry, face, tint);
@@ -1250,12 +1263,12 @@ impl EntityRenderer for CreatureRenderer {
                 draw_box(draw, [-3.0, 26.4 + idle_bob, -32.8], [-2.2, 27.6 + idle_bob, -31.5], ice_glow, tint);
                 draw_box(draw, [2.2, 26.4 + idle_bob, -32.8], [3.0, 27.6 + idle_bob, -31.5], ice_glow, tint);
                 let jaw = ((age * 0.13).sin().max(0.0)) * 12.0;
-                draw_box_rot(draw, [0.0, 27.2 + idle_bob, -26.8], jaw, [1.0, 0.0, 0.0], [-2.8, 25.0 + idle_bob, -33.0], [2.8, 27.2 + idle_bob, -26.4], cry, tint);
-                // 4 majestic swept prism crown horns (`ice_glow`, NO eyes on crown!)
-                draw_box_rot(draw, [-4.2, 34.5 + idle_bob, -18.5], -34.0, [1.0, 0.0, 0.0], [-5.2, 34.0 + idle_bob, -20.2], [-3.0, 44.0 + idle_bob, -17.0], ice_glow, tint);
-                draw_box_rot(draw, [4.2, 34.5 + idle_bob, -18.5], -34.0, [1.0, 0.0, 0.0], [3.0, 34.0 + idle_bob, -20.2], [5.2, 44.0 + idle_bob, -17.0], ice_glow, tint);
-                draw_box_rot(draw, [-1.8, 34.5 + idle_bob, -21.0], -18.0, [1.0, 0.0, 0.0], [-2.6, 34.2 + idle_bob, -22.2], [-0.8, 40.5 + idle_bob, -19.8], ice, tint);
-                draw_box_rot(draw, [1.8, 34.5 + idle_bob, -21.0], -18.0, [1.0, 0.0, 0.0], [0.8, 34.2 + idle_bob, -22.2], [2.6, 40.5 + idle_bob, -19.8], ice, tint);
+                draw_box_rot(draw, [0.0, 27.2 + idle_bob, -26.8], -jaw, [1.0, 0.0, 0.0], [-2.8, 25.0 + idle_bob, -33.0], [2.8, 27.2 + idle_bob, -26.4], cry, tint);
+                // 4 majestic back-swept prism crown horns!
+                draw_box_rot(draw, [-4.2, 34.5 + idle_bob, -18.5], 34.0, [1.0, 0.0, 0.0], [-5.2, 34.0 + idle_bob, -20.2], [-3.0, 44.0 + idle_bob, -17.0], ice_glow, tint);
+                draw_box_rot(draw, [4.2, 34.5 + idle_bob, -18.5], 34.0, [1.0, 0.0, 0.0], [3.0, 34.0 + idle_bob, -20.2], [5.2, 44.0 + idle_bob, -17.0], ice_glow, tint);
+                draw_box_rot(draw, [-1.8, 34.5 + idle_bob, -21.0], 18.0, [1.0, 0.0, 0.0], [-2.6, 34.2 + idle_bob, -22.2], [-0.8, 40.5 + idle_bob, -19.8], ice, tint);
+                draw_box_rot(draw, [1.8, 34.5 + idle_bob, -21.0], 18.0, [1.0, 0.0, 0.0], [0.8, 34.2 + idle_bob, -22.2], [2.6, 40.5 + idle_bob, -19.8], ice, tint);
                 draw.pop();
 
                 // Huge 3-tier prismatic dragon wings + 4 orbiting crystal shards + 3-seg spearhead tail!
