@@ -12,9 +12,10 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
 
 use mod_api::{
-    ActiveEffect, BlockKey, Compound, ConfigPath, EffectKey, EntityRef, EquipmentSlot, Hand, Host,
-    ItemKey, ItemStack, LevelRef, LivingRef, MobRef, ParticleKey, ParticleOptions, PayloadBytes,
-    PayloadId, PlayerRef, Registrar, ServerHost, SoundSource, SpawnReason, Tag, Text,
+    ActiveEffect, BlockKey, BlockState, BlockUpdateFlags, Compound, ConfigPath, EffectKey, EntityRef,
+    EquipmentSlot, Hand, Host, ItemKey, ItemStack, LevelRef, LivingRef, MobRef, ParticleKey,
+    ParticleOptions, PayloadBytes, PayloadId, PlayerRef, Registrar, ServerHost, SoundSource,
+    SpawnReason, Tag, Text,
 };
 
 use crate::model::{
@@ -4147,9 +4148,9 @@ pub const SHOP_OFFERS: [ShopOffer; 12] = [
     ShopOffer { name: "Caramelo XP x2", cost_label: "3 Esmeraldas", cost_count: 3, give_count: 2, is_sell: false, item_id: "poke_beasts:xp_candy" },
     ShopOffer { name: "Montura PokeBeast", cost_label: "4 Esmeraldas", cost_count: 4, give_count: 1, is_sell: false, item_id: "poke_beasts:beast_saddle" },
     ShopOffer { name: "Látigo Domador", cost_label: "6 Esmeraldas", cost_count: 6, give_count: 1, is_sell: false, item_id: "poke_beasts:tamer_whip" },
-    ShopOffer { name: "Hoja Alfa", cost_label: "10 Esmeraldas", cost_count: 10, give_count: 1, is_sell: false, item_id: "poke_beasts:alpha_blade" },
+    ShopOffer { name: "Corona Alfa", cost_label: "10 Esmeraldas", cost_count: 10, give_count: 1, is_sell: false, item_id: "poke_beasts:alpha_crown" },
     ShopOffer { name: "Báculo Astral", cost_label: "12 Esmeraldas", cost_count: 12, give_count: 1, is_sell: false, item_id: "poke_beasts:astral_staff" },
-    ShopOffer { name: "Gorra Entrenador", cost_label: "5 Esmeraldas", cost_count: 5, give_count: 1, is_sell: false, item_id: "poke_beasts:trainer_helmet" },
+    ShopOffer { name: "Gorra Entrenador", cost_label: "5 Esmeraldas", cost_count: 5, give_count: 1, is_sell: false, item_id: "poke_beasts:trainer_cap" },
     ShopOffer { name: "Vender 8 Carne Podrida", cost_label: "8 Carne → 2 Esm.", cost_count: 8, give_count: 2, is_sell: true, item_id: "minecraft:rotten_flesh" },
     ShopOffer { name: "Vender 6 Huesos", cost_label: "6 Huesos → 2 Esm.", cost_count: 6, give_count: 2, is_sell: true, item_id: "minecraft:bone" },
 ];
@@ -4165,9 +4166,8 @@ fn count_and_take_item(
     };
     let total: u32 = slots
         .iter()
-        .filter_map(|s| s.as_ref())
-        .filter(|s| s.item() == key)
-        .map(|s| s.count())
+        .filter(|(_, stack)| stack.item() == key)
+        .map(|(_, stack)| stack.count())
         .sum();
     if total < needed {
         return false;
@@ -4177,13 +4177,14 @@ fn count_and_take_item(
         if rem == 0 {
             break;
         }
-        if let Some(st) = slot
-            && st.item() == key
-        {
+        let Some((_, st)) = slot else {
+            continue;
+        };
+        if st.item() == key {
             let take = st.count().min(rem);
             let left = st.count() - take;
-            let next = if left > 0 { ItemStack::new(key, left) } else { None };
-            let _ = player.set_inventory_slot(host, idx, next);
+            let next = if left > 0 { Some(ItemStack::new(key, left)) } else { None };
+            let _ = player.set_inventory_slot(host, *idx as u32, next);
             rem -= take;
         }
     }
@@ -4202,9 +4203,9 @@ fn handle_shop_buy(host: &mut dyn ServerHost, player: PlayerRef, offer_idx: usiz
         4 => (keys.v_emerald, keys.xp_candy),
         5 => (keys.v_emerald, keys.saddle),
         6 => (keys.v_emerald, keys.tamer_whip),
-        7 => (keys.v_emerald, keys.alpha_blade),
+        7 => (keys.v_emerald, keys.alpha_crown),
         8 => (keys.v_emerald, keys.astral_staff),
-        9 => (keys.v_emerald, keys.trainer_helmet),
+        9 => (keys.v_emerald, keys.trainer_cap),
         10 => (keys.v_rotten_flesh, keys.v_emerald),
         11 => (keys.v_bone, keys.v_emerald),
         _ => return,
@@ -4277,6 +4278,19 @@ fn is_replaceable_air(id: &str) -> bool {
         || id.contains("poppy")
 }
 
+fn set_camp_block(
+    host: &mut dyn ServerHost,
+    level: LevelRef,
+    pos: [i32; 3],
+    key: BlockKey,
+    flags: BlockUpdateFlags,
+) {
+    let Some(state) = host.block_state_default(key) else {
+        return;
+    };
+    let _ = level.set_block(host, pos, state, flags);
+}
+
 fn process_trainer_camps(host: &mut dyn ServerHost, level: LevelRef, _now: u64) {
     let Some(keys) = KEYS.get().copied() else { return };
     ensure_camps_loaded(host);
@@ -4336,41 +4350,53 @@ fn process_trainer_camps(host: &mut dyn ServerHost, level: LevelRef, _now: u64) 
     }
 
     // Build 9x9 Trainer Camp!
-    for dx in -4..=4 {
-        for dz in -4..=4 {
+    for dx in -4i32..=4 {
+        for dz in -4i32..=4 {
             let floor_blk = if dx.abs() == 4 || dz.abs() == 4 {
                 keys.b_cobblestone
             } else {
                 keys.b_oak_planks
             };
-            let _ = level.set_block(host, [cx + dx, cy, cz + dz], floor_blk);
+            set_camp_block(
+                host,
+                level,
+                [cx + dx, cy, cz + dz],
+                floor_blk,
+                BlockUpdateFlags::NEIGHBORS | BlockUpdateFlags::CLIENTS,
+            );
             for dy in 1..=4 {
-                let _ = level.set_block(host, [cx + dx, cy + dy, cz + dz], keys.b_air);
+                set_camp_block(
+                    host,
+                    level,
+                    [cx + dx, cy + dy, cz + dz],
+                    keys.b_air,
+                    BlockUpdateFlags::NEIGHBORS | BlockUpdateFlags::CLIENTS,
+                );
             }
         }
     }
     // Corner fence posts + hanging lanterns
     for &(dx, dz) in &[(-4, -4), (4, -4), (-4, 4), (4, 4)] {
-        let _ = level.set_block(host, [cx + dx, cy + 1, cz + dz], keys.b_oak_log);
-        let _ = level.set_block(host, [cx + dx, cy + 2, cz + dz], keys.b_oak_fence);
-        let _ = level.set_block(host, [cx + dx, cy + 3, cz + dz], keys.b_lantern);
+        set_camp_block(host, level, [cx + dx, cy + 1, cz + dz], keys.b_oak_log, BlockUpdateFlags::NEIGHBORS | BlockUpdateFlags::CLIENTS);
+        set_camp_block(host, level, [cx + dx, cy + 2, cz + dz], keys.b_oak_fence, BlockUpdateFlags::NEIGHBORS | BlockUpdateFlags::CLIENTS);
+        set_camp_block(host, level, [cx + dx, cy + 3, cz + dz], keys.b_lantern, BlockUpdateFlags::NEIGHBORS | BlockUpdateFlags::CLIENTS);
     }
     // Central campfire
-    let _ = level.set_block(host, [cx, cy + 1, cz], keys.b_campfire);
+    set_camp_block(host, level, [cx, cy + 1, cz], keys.b_campfire, BlockUpdateFlags::NEIGHBORS | BlockUpdateFlags::CLIENTS);
     // Nurse's Healing Machine (West side)
-    let _ = level.set_block(host, [cx - 2, cy + 1, cz - 2], keys.healing_machine_block);
+    set_camp_block(host, level, [cx - 2, cy + 1, cz - 2], keys.healing_machine_block, BlockUpdateFlags::NEIGHBORS | BlockUpdateFlags::CLIENTS);
 
     // Red/White Nurse Tent canopy (West) & Blue/White Merchant Tent canopy (East)
     for dz in -3..=-1 {
-        let _ = level.set_block(host, [cx - 3, cy + 1, cz + dz], keys.b_red_wool);
-        let _ = level.set_block(host, [cx - 3, cy + 2, cz + dz], keys.b_red_wool);
-        let _ = level.set_block(host, [cx - 2, cy + 3, cz + dz], keys.b_white_wool);
-        let _ = level.set_block(host, [cx - 3, cy + 3, cz + dz], keys.b_red_wool);
+        set_camp_block(host, level, [cx - 3, cy + 1, cz + dz], keys.b_red_wool, BlockUpdateFlags::NEIGHBORS | BlockUpdateFlags::CLIENTS);
+        set_camp_block(host, level, [cx - 3, cy + 2, cz + dz], keys.b_red_wool, BlockUpdateFlags::NEIGHBORS | BlockUpdateFlags::CLIENTS);
+        set_camp_block(host, level, [cx - 2, cy + 3, cz + dz], keys.b_white_wool, BlockUpdateFlags::NEIGHBORS | BlockUpdateFlags::CLIENTS);
+        set_camp_block(host, level, [cx - 3, cy + 3, cz + dz], keys.b_red_wool, BlockUpdateFlags::NEIGHBORS | BlockUpdateFlags::CLIENTS);
 
-        let _ = level.set_block(host, [cx + 3, cy + 1, cz + dz], keys.b_blue_wool);
-        let _ = level.set_block(host, [cx + 3, cy + 2, cz + dz], keys.b_blue_wool);
-        let _ = level.set_block(host, [cx + 2, cy + 3, cz + dz], keys.b_white_wool);
-        let _ = level.set_block(host, [cx + 3, cy + 3, cz + dz], keys.b_blue_wool);
+        set_camp_block(host, level, [cx + 3, cy + 1, cz + dz], keys.b_blue_wool, BlockUpdateFlags::NEIGHBORS | BlockUpdateFlags::CLIENTS);
+        set_camp_block(host, level, [cx + 3, cy + 2, cz + dz], keys.b_blue_wool, BlockUpdateFlags::NEIGHBORS | BlockUpdateFlags::CLIENTS);
+        set_camp_block(host, level, [cx + 2, cy + 3, cz + dz], keys.b_white_wool, BlockUpdateFlags::NEIGHBORS | BlockUpdateFlags::CLIENTS);
+        set_camp_block(host, level, [cx + 3, cy + 3, cz + dz], keys.b_blue_wool, BlockUpdateFlags::NEIGHBORS | BlockUpdateFlags::CLIENTS);
     }
 
     // Spawn Nurse NPC & Merchant NPC
@@ -4418,10 +4444,7 @@ pub fn on_interact_camp_npc(
         (st.camp_nurses.contains(&tid), st.camp_merchants.contains(&tid))
     };
     // Also recognize NPCs after world reload by custom name
-    let name_str = target
-        .custom_name(host)
-        .map(|t| format!("{t:?}"))
-        .unwrap_or_default();
+    let name_str = target.name(host).unwrap_or_default();
     let nurse = is_nurse || name_str.contains("Enfermera del Campamento");
     let merch = is_merch || name_str.contains("Vendedor PokeBeasts");
 

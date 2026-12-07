@@ -2951,7 +2951,7 @@ fn render_radial_wheel_screen(
     sw: f32,
     sh: f32,
     mouse: [f32; 2],
-    cs: &RenderSnapshot,
+    cs: &ClientStateRender,
 ) {
     batch.fill_gradient([0.0, 0.0, sw, sh], 0x7205_0914, 0x8A08_0F20);
     let cx = sw * 0.5;
@@ -3028,7 +3028,7 @@ fn render_shop_screen(
     sw: f32,
     sh: f32,
     mouse: [f32; 2],
-    _cs: &RenderSnapshot,
+    _cs: &ClientStateRender,
 ) {
     batch.fill_gradient([0.0, 0.0, sw, sh], 0xC004_0710, 0xD60A_0F20);
     let pw = (sw - 24.0).clamp(380.0, 460.0);
