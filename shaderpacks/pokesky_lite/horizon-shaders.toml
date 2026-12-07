@@ -129,33 +129,33 @@ sprites = [
 ]
 
 [[lights]]
-color = [1.35, 0.80, 0.36]
+color = [1.0, 0.62, 0.28]
 blocks = ["torch", "wall_torch", "lantern", "campfire", "fire", "jack_o_lantern", "furnace", "smoker", "blast_furnace", "*_candle", "candle"]
 
 [[lights]]
-color = [1.22, 0.98, 0.58]
+color = [1.0, 0.80, 0.48]
 blocks = ["glowstone", "shroomlight", "ochre_froglight", "redstone_lamp"]
 
 [[lights]]
-color = [0.34, 0.84, 1.30]
+color = [0.28, 0.72, 1.0]
 blocks = ["soul_torch", "soul_wall_torch", "soul_lantern", "soul_campfire", "sea_lantern", "beacon", "conduit"]
 
 [[lights]]
-color = [0.95, 0.78, 1.35]
+color = [0.78, 0.62, 1.0]
 blocks = ["end_rod", "amethyst_cluster", "pearlescent_froglight"]
 
 [[lights]]
-color = [1.45, 0.48, 0.14]
+color = [1.0, 0.38, 0.12]
 blocks = ["lava", "magma_block"]
 
 [[particle_lights]]
 particles = ["end_rod", "witch"]
-color = [0.76, 0.56, 1.35]
+color = [0.68, 0.50, 1.0]
 reach = 7.5
 
 [[particle_lights]]
 particles = ["flame", "small_flame", "lava"]
-color = [1.25, 0.72, 0.30]
+color = [1.0, 0.58, 0.24]
 reach = 5.5
 
 [[options]]
