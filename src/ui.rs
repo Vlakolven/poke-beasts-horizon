@@ -13,25 +13,27 @@ use mod_api::{
 
 use crate::model::{BeastEntry, BeastOrder, TrainerBuffs, MAX_PARTY, MAX_PC};
 use crate::net::{
-    decode_capture_cinematic, decode_nearby_bars, decode_nightfall, decode_sound_hint,
-    decode_sync_full, decode_toast, decode_vs_banner, encode_mount_input, encode_rename,
-    BarRelation, CaptureCinematicPacket, NearbyBarInfo, NightfallPacket, VsBannerPacket,
-    MFLAG_BACK, MFLAG_FWD, MFLAG_JUMP, MFLAG_LEFT, MFLAG_RIGHT, MFLAG_SNEAK, MFLAG_SPRINT,
-    OP_ACCEPT_DUEL, OP_ACCEPT_TRADE, OP_ATTACK_LOOK, OP_CHALLENGE_DUEL, OP_DECLINE_DUEL,
-    OP_DECLINE_TRADE, OP_HEAL_MACHINE_START, OP_MOVE_FROM_PC, OP_MOVE_TO_PC, OP_PROPOSE_TRADE,
-    OP_RELEASE, OP_REQUEST_SYNC, OP_SET_ORDER, OP_SWAP_PARTY, OP_TAG_SWAP, OP_TOGGLE_DEPLOY,
-    OP_TOGGLE_MOUNT, OP_USE_SPECIAL, PAYLOAD_C2S, S2C_CAPTURE_CINEMATIC, S2C_HEAL_PROGRESS,
-    S2C_NEARBY_BARS, S2C_NIGHTFALL_CINEMATIC, S2C_OPEN_HEAL_MACHINE, S2C_SOUND_HINT,
-    S2C_SYNC_FULL, S2C_TOAST, S2C_VS_BANNER,
+    decode_attack_anim, decode_capture_cinematic, decode_nearby_bars, decode_nightfall,
+    decode_sound_hint, decode_sync_full, decode_toast, decode_vs_banner, encode_mount_input,
+    encode_rename, BarRelation, CaptureCinematicPacket, NearbyBarInfo, NightfallPacket,
+    VsBannerPacket, MFLAG_BACK, MFLAG_FWD, MFLAG_JUMP, MFLAG_LEFT, MFLAG_RIGHT, MFLAG_SNEAK,
+    MFLAG_SPRINT, OP_ACCEPT_DUEL, OP_ACCEPT_TRADE, OP_ATTACK_LOOK, OP_CHALLENGE_DUEL,
+    OP_DECLINE_DUEL, OP_DECLINE_TRADE, OP_HEAL_MACHINE_START, OP_MOVE_FROM_PC, OP_MOVE_TO_PC,
+    OP_PROPOSE_TRADE, OP_RELEASE, OP_REQUEST_SYNC, OP_SET_ORDER, OP_SHOP_BUY, OP_SWAP_PARTY,
+    OP_TAG_SWAP, OP_TOGGLE_DEPLOY, OP_TOGGLE_MOUNT, OP_USE_SPECIAL, PAYLOAD_C2S, S2C_ATTACK_ANIM,
+    S2C_CAPTURE_CINEMATIC, S2C_HEAL_PROGRESS, S2C_NEARBY_BARS, S2C_NIGHTFALL_CINEMATIC,
+    S2C_OPEN_HEAL_MACHINE, S2C_OPEN_SHOP, S2C_SOUND_HINT, S2C_SYNC_FULL, S2C_TOAST, S2C_VS_BANNER,
 };
-use crate::server::{build_variant_nbt, ModKeys, KEYS};
-use crate::species::{find_species, MountKind, SPECIES};
+use crate::server::{build_variant_nbt, ModKeys, KEYS, SHOP_OFFERS};
+use crate::species::{find_species, MountKind, StatusKind, SPECIES};
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub enum ScreenMode {
     #[default]
     Main,
     HealingMachine,
+    RadialWheel,
+    Shop,
 }
 
 pub fn set_screen_mode(mode: ScreenMode) {
@@ -58,6 +60,18 @@ pub fn entity_tint_override(entity_id: u32) -> Option<u32> {
     } else {
         None
     }
+}
+
+/// Lock-free 3D attack animation lookup called by `render3d.rs`.
+/// Returns `(anim_kind, progress 0.0..=1.0)` while an entity is performing an attack.
+pub fn entity_attack_anim(entity_id: u32) -> Option<(u8, f32)> {
+    let cs = state().try_lock().ok()?;
+    let &(kind, start, end) = cs.attack_anims.get(&entity_id)?;
+    if cs.tick >= end || end <= start {
+        return None;
+    }
+    let prog = ((cs.tick - start) as f32) / ((end - start) as f32);
+    Some((kind, prog.clamp(0.0, 1.0)))
 }
 
 // Modern Rounded Obsidian-Glass & Neon Palette
@@ -149,6 +163,8 @@ pub struct ClientState {
 
     pub tick: u64,
     toast: Option<Toast>,
+    pub open_shop_queued: bool,
+    pub attack_anims: HashMap<u32, (u8, u64, u64)>,
 }
 
 impl Default for ClientState {
@@ -194,6 +210,8 @@ impl Default for ClientState {
             vs_ticks_left: 0,
             tick: 0,
             toast: None,
+            open_shop_queued: false,
+            attack_anims: HashMap::new(),
         }
     }
 }
@@ -305,6 +323,17 @@ pub fn handle_s2c_payload(data: &[u8]) {
                 cs.queue_sound(&sid, vol, pitch);
             }
         }
+        S2C_ATTACK_ANIM => {
+            if let Some(pkt) = decode_attack_anim(data) {
+                let start = cs.tick;
+                let end = start + u64::from(pkt.duration_ticks.max(4));
+                cs.attack_anims.insert(pkt.entity_id, (pkt.anim_kind, start, end));
+            }
+        }
+        S2C_OPEN_SHOP => {
+            cs.open_shop_queued = true;
+            cs.queue_sound("poke_beasts:ui.open", 0.55, 1.05);
+        }
         S2C_TOAST => {
             if let Some((color, title, subtitle)) = decode_toast(data) {
                 let exp = cs.tick + 76;
@@ -326,6 +355,7 @@ pub fn on_client_tick(host: &mut dyn ClientHost) {
     let mut sounds_to_play = Vec::new();
     let mut open_main = false;
     let mut open_heal = false;
+    let mut open_shop = false;
     let mut close_now = false;
     let riding;
 
@@ -399,6 +429,15 @@ pub fn on_client_tick(host: &mut dyn ClientHost) {
             cs.screen_mode = ScreenMode::HealingMachine;
             open_heal = true;
         }
+        if cs.open_shop_queued {
+            cs.open_shop_queued = false;
+            cs.screen_mode = ScreenMode::Shop;
+            open_shop = true;
+        }
+        if cs.tick.is_multiple_of(40) {
+            let now = cs.tick;
+            cs.attack_anims.retain(|_, &mut (_, _, end)| now < end);
+        }
         if cs.close_screen_queued {
             cs.close_screen_queued = false;
             close_now = true;
@@ -416,7 +455,7 @@ pub fn on_client_tick(host: &mut dyn ClientHost) {
     if close_now {
         host.mod_screen_close(crate::ID);
     }
-    if open_main || open_heal {
+    if open_main || open_heal || open_shop {
         let _ = host.mod_screen_open(crate::ID);
         send_list.push(vec![OP_REQUEST_SYNC]);
     }
@@ -437,8 +476,11 @@ pub fn on_client_tick(host: &mut dyn ClientHost) {
         if host.consume_click(crate::ID, crate::KEY_ATTACK) {
             send_list.push(vec![OP_ATTACK_LOOK, sel]);
         }
+        // Key [B] ONLY opens the Quick Order Radial Wheel — no other action on [B]!
         if host.consume_click(crate::ID, crate::KEY_SPECIAL) {
-            send_list.push(vec![OP_USE_SPECIAL, sel]);
+            set_screen_mode(ScreenMode::RadialWheel);
+            let _ = host.mod_screen_open(crate::ID);
+            send_list.push(vec![OP_REQUEST_SYNC]);
         }
         if host.consume_click(crate::ID, crate::KEY_MOUNT) {
             send_list.push(vec![OP_TOGGLE_MOUNT, sel]);
@@ -1153,6 +1195,24 @@ fn render_floating_health_bars(
             batch.text(&bar.alert, [sx - aw * 0.5 + 6.0, y - 11.2], COL_GOLD, true);
         }
 
+        // Combat status pills (Burn / Freeze / Paralyze / Bleed)
+        if bar.status_mask != 0 {
+            let mut pills = Vec::new();
+            for st_kind in StatusKind::ALL {
+                if (bar.status_mask & st_kind.bit()) != 0 {
+                    pills.push(st_kind);
+                }
+            }
+            let total_w = (pills.len() as f32) * 28.0 - 2.0;
+            let mut px = sx - total_w * 0.5;
+            let py_s = if bar.alert.is_empty() { y - 12.0 } else { y - 24.5 };
+            for st_kind in pills {
+                draw_round_box(batch, [px, py_s, 26.0, 10.0], 3.5, 0xEE0D_1324, Some(st_kind.color()));
+                batch.text(st_kind.label(), [px + 3.0, py_s + 1.2], st_kind.color(), true);
+                px += 28.0;
+            }
+        }
+
         // Sleek rounded obsidian pill card with glowing accent border!
         draw_round_box(batch, [x, y, w, h], 6.0, 0xD80A_101F, Some(border_col));
 
@@ -1474,6 +1534,14 @@ pub fn render_screen_post(host: &dyn ClientHost, batch: &mut dyn DrawContext, mo
 
     if mode == ScreenMode::HealingMachine {
         render_heal_machine_screen(batch, sw, sh, mouse, &cs);
+        return;
+    }
+    if mode == ScreenMode::RadialWheel {
+        render_radial_wheel_screen(batch, sw, sh, mouse, &cs);
+        return;
+    }
+    if mode == ScreenMode::Shop {
+        render_shop_screen(batch, sw, sh, mouse, &cs);
         return;
     }
 
@@ -2407,6 +2475,49 @@ pub fn on_screen_mouse_pressed(mouse: [f32; 2], button: i32) -> bool {
         return true;
     }
 
+    if cs.screen_mode == ScreenMode::RadialWheel {
+        let cx = sw * 0.5;
+        let cy = sh * 0.5;
+        let dx = mouse[0] - cx;
+        let dy = mouse[1] - cy;
+        let dist = (dx * dx + dy * dy).sqrt();
+        if dist >= 28.0 && dist <= 125.0 {
+            let slice = radial_slice_at(dx, dy);
+            trigger_radial_slice(&mut cs, slice);
+        } else {
+            cs.queue_sound("poke_beasts:ui.close", 0.45, 1.0);
+            cs.close_screen_queued = true;
+        }
+        return true;
+    }
+
+    if cs.screen_mode == ScreenMode::Shop {
+        let pw = (sw - 24.0).clamp(380.0, 460.0);
+        let ph = (sh - 20.0).clamp(210.0, 260.0);
+        let px = (sw - pw) * 0.5;
+        let py = (sh - ph) * 0.5;
+        let close_r = [px + pw - 26.0, py + 7.0, 18.0, 17.0];
+        if in_rect(mouse, close_r) {
+            cs.queue_sound("poke_beasts:ui.close", 0.50, 1.0);
+            cs.close_screen_queued = true;
+            return true;
+        }
+        let col_w = (pw - 26.0) * 0.5;
+        let row_h = 28.0;
+        for idx in 0..SHOP_OFFERS.len() {
+            let col = idx % 2;
+            let row = idx / 2;
+            let rx = px + 10.0 + (col as f32) * (col_w + 6.0);
+            let ry = py + 34.0 + (row as f32) * (row_h + 4.0);
+            if in_rect(mouse, [rx, ry, col_w, row_h]) {
+                cs.queue_sound("poke_beasts:ui.click", 0.6, 1.1);
+                cs.queued_c2s.push(vec![OP_SHOP_BUY, idx as u8]);
+                return true;
+            }
+        }
+        return true;
+    }
+
     let l = main_layout(sw, sh);
 
     let close_r = [l.px + l.pw - 26.0, l.py + 6.0, 18.0, 18.0];
@@ -2675,6 +2786,25 @@ pub fn on_screen_key_pressed(key: &str) -> bool {
         }
         return true;
     }
+    if cs.screen_mode == ScreenMode::RadialWheel {
+        if key == "key.keyboard.b" {
+            cs.queue_sound("poke_beasts:ui.close", 0.45, 1.0);
+            cs.close_screen_queued = true;
+            return true;
+        }
+        let ab_idx = match key {
+            "key.keyboard.1" => Some(0),
+            "key.keyboard.2" => Some(1),
+            "key.keyboard.3" => Some(2),
+            "key.keyboard.4" => Some(3),
+            _ => None,
+        };
+        if let Some(idx) = ab_idx {
+            trigger_radial_slice(&mut cs, idx);
+            return true;
+        }
+        return true;
+    }
     if cs.screen_mode == ScreenMode::Main && key == "key.keyboard.r" {
         cs.queue_sound("poke_beasts:ui.close", 0.50, 1.0);
         cs.close_screen_queued = true;
@@ -2768,5 +2898,186 @@ impl ClientState {
             tick: self.tick,
             toast: self.toast.clone(),
         }
+    }
+}
+
+// === v3.3.0: Quick Order Radial Wheel ([B]) & Camp Merchant Shop ===
+
+fn radial_slice_at(dx: f32, dy: f32) -> usize {
+    // 8 slices starting from top (-PI/2), clockwise:
+    // 0..3 = Abilities 1..4 (top-right hemisphere), 4..7 = Orders (Atacar, Defender, Quieto, Sacar/Montar)
+    let mut ang = dy.atan2(dx) + std::f32::consts::FRAC_PI_2;
+    if ang < 0.0 {
+        ang += std::f32::consts::TAU;
+    }
+    let slice = ((ang / std::f32::consts::TAU) * 8.0 + 0.5).floor() as usize;
+    slice % 8
+}
+
+fn trigger_radial_slice(cs: &mut ClientState, slice: usize) {
+    let sel = cs.selected_slot as u8;
+    match slice {
+        0..=3 => {
+            cs.queued_c2s.push(vec![OP_USE_SPECIAL, sel, slice as u8]);
+            cs.queue_sound("poke_beasts:ui.click", 0.65, 1.15);
+        }
+        4 => {
+            cs.queued_c2s.push(vec![OP_SET_ORDER, sel, BeastOrder::Attack as u8]);
+            cs.queue_sound("poke_beasts:ui.click", 0.6, 1.05);
+        }
+        5 => {
+            cs.queued_c2s.push(vec![OP_SET_ORDER, sel, BeastOrder::Defend as u8]);
+            cs.queue_sound("poke_beasts:ui.click", 0.6, 1.05);
+        }
+        6 => {
+            cs.queued_c2s.push(vec![OP_SET_ORDER, sel, BeastOrder::Stay as u8]);
+            cs.queue_sound("poke_beasts:ui.click", 0.6, 1.05);
+        }
+        _ => {
+            let active = cs.party.get(cs.selected_slot).is_some_and(|b| b.active);
+            if active {
+                cs.queued_c2s.push(vec![OP_TOGGLE_MOUNT, sel]);
+            } else {
+                cs.queued_c2s.push(vec![OP_TOGGLE_DEPLOY, sel]);
+            }
+            cs.queue_sound("poke_beasts:ui.click", 0.6, 1.12);
+        }
+    }
+    cs.close_screen_queued = true;
+}
+
+fn render_radial_wheel_screen(
+    batch: &mut dyn DrawContext,
+    sw: f32,
+    sh: f32,
+    mouse: [f32; 2],
+    cs: &RenderSnapshot,
+) {
+    batch.fill_gradient([0.0, 0.0, sw, sh], 0x7205_0914, 0x8A08_0F20);
+    let cx = sw * 0.5;
+    let cy = sh * 0.5;
+
+    let dx = mouse[0] - cx;
+    let dy = mouse[1] - cy;
+    let dist = (dx * dx + dy * dy).sqrt();
+    let hov_slice = if (28.0..=125.0).contains(&dist) {
+        Some(radial_slice_at(dx, dy))
+    } else {
+        None
+    };
+
+    let beast_opt = cs.party.get(cs.selected_slot);
+    let moves = beast_opt
+        .and_then(|b| find_species(&b.kind))
+        .map(|sp| sp.moveset());
+
+    // 8 radial cards arranged on a circle of radius 82px
+    let radius = 82.0f32;
+    let card_w = 92.0f32;
+    let card_h = 24.0f32;
+
+    for i in 0..8usize {
+        let ang = (i as f32) * (std::f32::consts::TAU / 8.0) - std::f32::consts::FRAC_PI_2;
+        let sx = cx + ang.cos() * radius - card_w * 0.5;
+        let sy = cy + ang.sin() * radius - card_h * 0.5;
+        let hovered = hov_slice == Some(i);
+
+        let (title, sub, accent) = match i {
+            0..=3 => {
+                if let Some(ms) = moves {
+                    let ab = ms[i];
+                    let cd = if cs.special_cd_pct > 0 { "Enfriando..." } else { "Listo" };
+                    (format!("[{}] {}", i + 1, ab.name()), cd.to_owned(), ab.color())
+                } else {
+                    (format!("[{}] Habilidad {}", i + 1, i + 1), "Sin bestia".to_owned(), COL_MUTED)
+                }
+            }
+            4 => ("⚔ Atacar".to_owned(), "Orden ofensiva".to_owned(), COL_CRIMSON),
+            5 => ("🛡 Defender".to_owned(), "Proteger dueño".to_owned(), COL_CYAN),
+            6 => ("✋ Quieto".to_owned(), "Mantener posición".to_owned(), COL_GOLD),
+            _ => {
+                let is_out = beast_opt.is_some_and(|b| b.active);
+                if is_out {
+                    ("🐎 Montar".to_owned(), "Subir a tu bestia".to_owned(), COL_EMERALD)
+                } else {
+                    ("✦ Sacar".to_owned(), "Desplegar bestia".to_owned(), COL_EMERALD)
+                }
+            }
+        };
+
+        let bg = if hovered { COL_CARD_SEL } else { COL_SURFACE };
+        let border = if hovered { accent } else { COL_BORDER };
+        draw_round_box(batch, [sx, sy, card_w, card_h], 7.0, bg, Some(border));
+        draw_capsule_shape(batch, [sx + 4.0, sy + 5.0, 3.0, card_h - 10.0], accent);
+        batch.text(&title, [sx + 10.0, sy + 3.0], if hovered { COL_TEXT } else { accent }, true);
+        batch.text(&sub, [sx + 10.0, sy + 13.0], COL_MUTED, false);
+    }
+
+    // Center hub showing active beast name + quick tip
+    draw_round_box(batch, [cx - 44.0, cy - 22.0, 88.0, 44.0], 14.0, COL_SURFACE_HI, Some(COL_CYAN));
+    let hub_title = beast_opt.map_or("Sin equipo", |b| b.name.as_str());
+    let tw = batch.text_width(hub_title);
+    batch.text(hub_title, [cx - tw * 0.5, cy - 11.0], COL_GOLD, true);
+    let tip = "[1-4] Hab · [B] Cerrar";
+    let tip_w = batch.text_width(tip);
+    batch.text(tip, [cx - tip_w * 0.5, cy + 3.0], COL_MUTED, false);
+}
+
+fn render_shop_screen(
+    batch: &mut dyn DrawContext,
+    sw: f32,
+    sh: f32,
+    mouse: [f32; 2],
+    _cs: &RenderSnapshot,
+) {
+    batch.fill_gradient([0.0, 0.0, sw, sh], 0xC004_0710, 0xD60A_0F20);
+    let pw = (sw - 24.0).clamp(380.0, 460.0);
+    let ph = (sh - 20.0).clamp(210.0, 260.0);
+    let px = (sw - pw) * 0.5;
+    let py = (sh - ph) * 0.5;
+
+    draw_round_box(batch, [px, py, pw, ph], 10.0, COL_SURFACE, Some(COL_GOLD));
+    batch.text("✦ VENDEDOR POKEBEASTS — TIENDA DE CAMPAMENTO", [px + 12.0, py + 10.0], COL_GOLD, true);
+    batch.text("Haz clic en un objeto para comprar o vender al instante", [px + 12.0, py + 21.0], COL_MUTED, false);
+
+    let close_r = [px + pw - 26.0, py + 7.0, 18.0, 17.0];
+    let close_hov = in_rect(mouse, close_r);
+    draw_round_box(batch, close_r, 5.0, if close_hov { COL_CRIMSON } else { COL_CARD }, Some(COL_BORDER));
+    batch.text("X", [close_r[0] + 6.0, close_r[1] + 4.5], COL_TEXT, true);
+
+    let col_w = (pw - 26.0) * 0.5;
+    let row_h = 28.0;
+    for (idx, offer) in SHOP_OFFERS.iter().enumerate() {
+        let col = idx % 2;
+        let row = idx / 2;
+        let rx = px + 10.0 + (col as f32) * (col_w + 6.0);
+        let ry = py + 34.0 + (row as f32) * (row_h + 4.0);
+        let rect = [rx, ry, col_w, row_h];
+        let hov = in_rect(mouse, rect);
+        let accent = if offer.is_sell { COL_CYAN } else { COL_EMERALD };
+        draw_round_box(
+            batch,
+            rect,
+            6.0,
+            if hov { COL_CARD_HOV } else { COL_CARD },
+            Some(if hov { accent } else { COL_BORDER }),
+        );
+        batch.text(offer.name, [rx + 8.0, ry + 5.0], COL_TEXT, true);
+        batch.text(offer.cost_label, [rx + 8.0, ry + 16.0], accent, false);
+        let btn_lbl = if offer.is_sell { "VENDER" } else { "COMPRAR" };
+        let bw = batch.text_width(btn_lbl) + 10.0;
+        draw_round_box(
+            batch,
+            [rx + col_w - bw - 6.0, ry + 6.0, bw, 16.0],
+            4.5,
+            if hov { accent } else { 0xCC1E_293B },
+            Some(accent),
+        );
+        batch.text(
+            btn_lbl,
+            [rx + col_w - bw - 1.0, ry + 10.0],
+            if hov { 0xFF0A_101F } else { COL_TEXT },
+            true,
+        );
     }
 }

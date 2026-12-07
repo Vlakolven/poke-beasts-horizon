@@ -416,6 +416,47 @@ impl EntityRenderer for CreatureRenderer {
             draw.scale([s, s, s]);
         }
 
+        // Dynamic 3D Attack Animations (0=Lunge/Bite, 1=Slash/Wing, 2=Slam, 3=Breath/Roar)
+        if let Some((anim_kind, prog)) = crate::ui::entity_attack_anim(entity.id) {
+            let wave = (prog * std::f32::consts::PI).sin();
+            match anim_kind {
+                0 => {
+                    // Lunge / Bite: rear back briefly then snap forward
+                    let lunge = if prog < 0.3 {
+                        -(prog / 0.3) * 0.22
+                    } else {
+                        ((prog - 0.3) / 0.7 * std::f32::consts::PI).sin() * 0.62
+                    };
+                    draw.translate([0.0, wave * 0.18, -lunge]);
+                    draw.rotate_about([1.0, 0.0, 0.0], lunge * 28.0, [0.0, 0.5, 0.0]);
+                }
+                1 => {
+                    // Slash / Wing Strike: snappy yaw twist + roll + forward burst
+                    let swing = (prog * std::f32::consts::TAU).sin();
+                    draw.translate([0.0, wave * 0.24, -wave * 0.42]);
+                    draw.rotate_about([0.0, 1.0, 0.0], swing * 48.0, [0.0, 0.5, 0.0]);
+                    draw.rotate_about([0.0, 0.0, 1.0], swing * 18.0, [0.0, 0.5, 0.0]);
+                }
+                2 => {
+                    // Seismic Slam: leap high then slam down with impact squash
+                    if prog < 0.65 {
+                        let lift = (prog / 0.65 * std::f32::consts::PI).sin();
+                        draw.translate([0.0, lift * 0.58, -lift * 0.22]);
+                        draw.rotate_about([1.0, 0.0, 0.0], -lift * 22.0, [0.0, 0.5, 0.0]);
+                    } else {
+                        let impact = ((prog - 0.65) / 0.35 * std::f32::consts::PI).sin();
+                        draw.scale([1.0 + impact * 0.16, 1.0 - impact * 0.16, 1.0 + impact * 0.16]);
+                    }
+                }
+                _ => {
+                    // Breath / Roar / Nova: rear up + pulsing energy swell
+                    let pulse = 1.0 + wave * 0.12 + (prog * 18.0).sin().abs() * 0.04 * wave;
+                    draw.rotate_about([1.0, 0.0, 0.0], -wave * 24.0, [0.0, 0.4, 0.0]);
+                    draw.scale([pulse, pulse, pulse]);
+                }
+            }
+        }
+
         let tint = if liv.has_red_overlay {
             0xFF6666
         } else {

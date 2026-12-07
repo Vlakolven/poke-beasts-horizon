@@ -22,19 +22,20 @@ use crate::model::{
     MAX_LEVEL, MAX_PARTY, MAX_PC,
 };
 use crate::net::{
-    decode_mount_input, encode_capture_cinematic, encode_nearby_bars, encode_nightfall,
-    encode_sound_hint, encode_sync_full, encode_toast, encode_vs_banner, get_str, BarRelation,
-    CaptureCinematicPacket, NearbyBarInfo, NightfallPacket, PeerSummary, SyncFullPacket,
-    VsBannerPacket, MFLAG_BACK, MFLAG_FWD, MFLAG_JUMP, MFLAG_LEFT, MFLAG_RIGHT, MFLAG_SNEAK,
-    MFLAG_SPRINT, OP_ACCEPT_DUEL, OP_ACCEPT_TRADE, OP_ATTACK_LOOK, OP_CHALLENGE_DUEL,
-    OP_DECLINE_DUEL, OP_DECLINE_TRADE, OP_HEAL_MACHINE_START, OP_MOUNT_INPUT, OP_MOVE_FROM_PC,
-    OP_MOVE_TO_PC, OP_PROPOSE_TRADE, OP_RELEASE, OP_RENAME_BEAST, OP_REQUEST_SYNC, OP_SET_ORDER,
-    OP_SWAP_PARTY, OP_TAG_SWAP, OP_TOGGLE_DEPLOY, OP_TOGGLE_MOUNT, OP_USE_SPECIAL, PAYLOAD_S2C,
-    S2C_HEAL_PROGRESS, S2C_OPEN_HEAL_MACHINE,
+    decode_mount_input, encode_attack_anim, encode_capture_cinematic, encode_nearby_bars,
+    encode_nightfall, encode_sound_hint, encode_sync_full, encode_toast, encode_vs_banner,
+    get_str, AttackAnimPacket, BarRelation, CaptureCinematicPacket, NearbyBarInfo,
+    NightfallPacket, PeerSummary, SyncFullPacket, VsBannerPacket, MFLAG_BACK, MFLAG_FWD,
+    MFLAG_JUMP, MFLAG_LEFT, MFLAG_RIGHT, MFLAG_SNEAK, MFLAG_SPRINT, OP_ACCEPT_DUEL,
+    OP_ACCEPT_TRADE, OP_ATTACK_LOOK, OP_CHALLENGE_DUEL, OP_DECLINE_DUEL, OP_DECLINE_TRADE,
+    OP_HEAL_MACHINE_START, OP_MOUNT_INPUT, OP_MOVE_FROM_PC, OP_MOVE_TO_PC, OP_PROPOSE_TRADE,
+    OP_RELEASE, OP_RENAME_BEAST, OP_REQUEST_SYNC, OP_SET_ORDER, OP_SHOP_BUY, OP_SWAP_PARTY,
+    OP_TAG_SWAP, OP_TOGGLE_DEPLOY, OP_TOGGLE_MOUNT, OP_USE_SPECIAL, PAYLOAD_S2C,
+    S2C_HEAL_PROGRESS, S2C_OPEN_HEAL_MACHINE, S2C_OPEN_SHOP,
 };
 use crate::species::{
     compute_catch_chance, element_of, find_species, is_hostile_mob, MountKind, Nature,
-    SpecialAbility,
+    SpecialAbility, StatusKind,
 };
 
 #[derive(Clone, Copy)]
@@ -85,6 +86,20 @@ pub struct ModKeys {
     pub v_wheat: ItemKey,
     pub v_paper: ItemKey,
     pub v_book: ItemKey,
+    pub v_emerald: ItemKey,
+    pub v_rotten_flesh: ItemKey,
+    pub v_bone: ItemKey,
+    // Camp blocks
+    pub b_oak_planks: BlockKey,
+    pub b_cobblestone: BlockKey,
+    pub b_oak_log: BlockKey,
+    pub b_oak_fence: BlockKey,
+    pub b_campfire: BlockKey,
+    pub b_lantern: BlockKey,
+    pub b_red_wool: BlockKey,
+    pub b_blue_wool: BlockKey,
+    pub b_white_wool: BlockKey,
+    pub b_air: BlockKey,
     pub treat_beef: ItemKey,
     pub treat_pork: ItemKey,
     pub treat_chicken: ItemKey,
@@ -159,6 +174,19 @@ pub fn init_keys_from_registrar(r: &mut dyn Registrar) {
         v_wheat: r.item_key("minecraft:wheat"),
         v_paper: r.item_key("minecraft:paper"),
         v_book: r.item_key("minecraft:book"),
+        v_emerald: r.item_key("minecraft:emerald"),
+        v_rotten_flesh: r.item_key("minecraft:rotten_flesh"),
+        v_bone: r.item_key("minecraft:bone"),
+        b_oak_planks: r.block_key("minecraft:oak_planks"),
+        b_cobblestone: r.block_key("minecraft:cobblestone"),
+        b_oak_log: r.block_key("minecraft:oak_log"),
+        b_oak_fence: r.block_key("minecraft:oak_fence"),
+        b_campfire: r.block_key("minecraft:campfire"),
+        b_lantern: r.block_key("minecraft:lantern"),
+        b_red_wool: r.block_key("minecraft:red_wool"),
+        b_blue_wool: r.block_key("minecraft:blue_wool"),
+        b_white_wool: r.block_key("minecraft:white_wool"),
+        b_air: r.block_key("minecraft:air"),
         treat_beef: r.item_key("minecraft:cooked_beef"),
         treat_pork: r.item_key("minecraft:cooked_porkchop"),
         treat_chicken: r.item_key("minecraft:cooked_chicken"),
@@ -274,6 +302,33 @@ struct ActiveDuel {
     p2_name: String,
 }
 
+#[derive(Clone, Default)]
+struct ActiveStatus {
+    burn_until: u64,
+    freeze_until: u64,
+    paralyze_until: u64,
+    bleed_until: u64,
+}
+
+impl ActiveStatus {
+    fn mask(&self, now: u64) -> u8 {
+        let mut m = 0u8;
+        if now < self.burn_until {
+            m |= StatusKind::Burn.bit();
+        }
+        if now < self.freeze_until {
+            m |= StatusKind::Freeze.bit();
+        }
+        if now < self.paralyze_until {
+            m |= StatusKind::Paralyze.bit();
+        }
+        if now < self.bleed_until {
+            m |= StatusKind::Bleed.bit();
+        }
+        m
+    }
+}
+
 #[derive(Default)]
 pub struct ServerState {
     pub parties: HashMap<u128, Vec<BeastEntry>>,
@@ -297,6 +352,11 @@ pub struct ServerState {
     active_duels: Vec<ActiveDuel>,
     last_night_day: i64,
     last_spawner_tick: u64,
+    statuses: HashMap<u32, ActiveStatus>,
+    camp_centers: Vec<[i32; 3]>,
+    camps_loaded: bool,
+    camp_nurses: HashSet<u32>,
+    camp_merchants: HashSet<u32>,
 }
 
 static SERVER_STATE: OnceLock<Mutex<ServerState>> = OnceLock::new();
@@ -1590,8 +1650,13 @@ pub fn deploy_or_recall(host: &mut dyn ServerHost, player: PlayerRef, slot: usiz
     Some(spawned)
 }
 
-// === Special Abilities (12 unique abilities for companions!) ===
-fn trigger_special_ability(host: &mut dyn ServerHost, player: PlayerRef, slot: usize) {
+// === Special Abilities (20 unique abilities — 4-move kits per species!) ===
+fn trigger_special_ability(
+    host: &mut dyn ServerHost,
+    player: PlayerRef,
+    slot: usize,
+    ability_idx: usize,
+) {
     let Some(keys) = KEYS.get().copied() else { return };
     let uuid = player.uuid();
     let buffs = compute_trainer_buffs(host, player);
@@ -1621,10 +1686,15 @@ fn trigger_special_ability(host: &mut dyn ServerHost, player: PlayerRef, slot: u
 
     let Some(level) = ent.level(host) else { return };
     let b_pos = ent.position(host).unwrap_or([0.0; 3]);
-    let ability = beast.ability();
+    let ability = find_species(&beast.kind)
+        .map(|sp| sp.moveset()[ability_idx.min(3)])
+        .unwrap_or_else(|| beast.ability());
     let cd_ticks = ((ability.cooldown_ticks() as f32) * buffs.cd_mult).max(40.0) as u64;
     let power = beast.atk * 1.85 * buffs.dmg_mult * buffs.ability_mult
         * if beast.nature == Nature::Fierce { 1.10 } else { 1.0 };
+
+    // Broadcast 3D attack animation to nearby players!
+    broadcast_attack_anim(host, b_pos, ent_id, ability.anim_kind(), 14);
 
     // Set cooldown immediately
     {
@@ -1762,6 +1832,18 @@ fn trigger_special_ability(host: &mut dyn ServerHost, player: PlayerRef, slot: u
             }
             if any_super {
                 send_toast(host, player, 0xFFFF_D93D, "¡SÚPER EFECTIVO! (×1.5)", ability.name());
+            }
+            // Inflict combat status effect on hit foes
+            if let Some((status_kind, chance)) = ability.status_effect() {
+                for &f in &foes {
+                    let roll = {
+                        let mut st = state().lock().unwrap();
+                        rand_f32(&mut st)
+                    };
+                    if roll <= chance {
+                        apply_combat_status(host, f, status_kind, 100);
+                    }
+                }
             }
         }
     }
@@ -2281,7 +2363,8 @@ pub fn handle_c2s_payload(host: &mut dyn ServerHost, player: PlayerRef, data: &[
         }
         OP_USE_SPECIAL => {
             let slot = data.get(1).copied().map(usize::from).unwrap_or(0);
-            trigger_special_ability(host, player, slot);
+            let ability_idx = data.get(2).copied().map(usize::from).unwrap_or(0).min(3);
+            trigger_special_ability(host, player, slot, ability_idx);
         }
         OP_TOGGLE_MOUNT => {
             let slot = data.get(1).copied().map(usize::from).unwrap_or(0);
@@ -2614,6 +2697,11 @@ pub fn handle_c2s_payload(host: &mut dyn ServerHost, player: PlayerRef, data: &[
                         }
                     }
                 }
+            }
+        }
+        OP_SHOP_BUY => {
+            if let Some(&offer_idx) = data.get(1) {
+                handle_shop_buy(host, player, usize::from(offer_idx));
             }
         }
         _ => {}
@@ -3319,6 +3407,10 @@ pub fn on_level_tick_post(host: &mut dyn ServerHost, level: LevelRef) {
         process_healing_machines(host);
         if now.is_multiple_of(20) {
             check_nightfall_cinematic(host, level);
+            process_combat_statuses(host, level, now);
+        }
+        if now.is_multiple_of(120) {
+            process_trainer_camps(host, level, now);
         }
     }
 
@@ -3516,6 +3608,7 @@ pub fn on_level_tick_post(host: &mut dyn ServerHost, level: LevelRef) {
                 };
                 let dmg = beast.atk * buffs.dmg_mult * el_mult * mark_mult;
                 let _ = tgt.hurt(host, "minecraft:mob_attack", dmg, Some(act.entity), Some(owner_ent));
+                broadcast_attack_anim(host, b_pos, act.entity.id(), beast.ability().anim_kind(), 10);
 
                 // Visible elemental effectiveness callout + sound cue!
                 if el_mult > 1.2 {
@@ -3645,6 +3738,12 @@ pub fn on_level_tick_post(host: &mut dyn ServerHost, level: LevelRef) {
                 if let Some(b) = b_opt {
                     let cur_hp = liv.health(host).unwrap_or(b.hp);
                     let cur_max = liv.max_health(host).unwrap_or(b.max_hp);
+                    let status_mask = state()
+                        .lock()
+                        .unwrap()
+                        .statuses
+                        .get(&eid)
+                        .map_or(0, |s| s.mask(now));
                     bars.push(NearbyBarInfo {
                         entity_id: eid,
                         pos: head_pos,
@@ -3663,6 +3762,7 @@ pub fn on_level_tick_post(host: &mut dyn ServerHost, level: LevelRef) {
                         rank: b.rank(),
                         catch_pct: 0,
                         alert: String::new(),
+                        status_mask,
                     });
                 }
                 continue;
@@ -3814,6 +3914,12 @@ pub fn on_level_tick_post(host: &mut dyn ServerHost, level: LevelRef) {
                 .map(|s| s.name.to_owned())
                 .unwrap_or_else(|| kind_str.strip_prefix("minecraft:").unwrap_or(&kind_str).to_owned());
 
+            let status_mask = state()
+                .lock()
+                .unwrap()
+                .statuses
+                .get(&eid)
+                .map_or(0, |s| s.mask(now));
             bars.push(NearbyBarInfo {
                 entity_id: eid,
                 pos: head_pos,
@@ -3834,6 +3940,7 @@ pub fn on_level_tick_post(host: &mut dyn ServerHost, level: LevelRef) {
                 rank: if is_wild_boss { 3 } else { 0 },
                 catch_pct,
                 alert: alert_str,
+                status_mask,
             });
         }
 
@@ -3921,4 +4028,444 @@ fn unleash_wild_monster_ability(
         let _ = player_ent.hurt(host, "minecraft:mob_attack", dmg * 0.55, Some(mob), Some(mob));
     }
     name
+}
+
+// =========================================================================
+// v3.3.0: 3D Attack Anim Broadcast, Combat Statuses, Shop & Trainer Camps
+// =========================================================================
+
+pub fn broadcast_attack_anim(
+    host: &mut dyn ServerHost,
+    pos: [f64; 3],
+    entity_id: u32,
+    anim_kind: u8,
+    duration_ticks: u8,
+) {
+    let payload = encode_attack_anim(&AttackAnimPacket {
+        entity_id,
+        anim_kind,
+        duration_ticks,
+    });
+    for p in host.players().server_players() {
+        if let Some(pp) = p.entity().position(host)
+            && dist_sq(pp, pos) <= 48.0 * 48.0
+        {
+            let _ = p.send_payload(host, &PayloadId(PAYLOAD_S2C.into()), PayloadBytes(payload.clone()));
+        }
+    }
+}
+
+pub fn apply_combat_status(
+    host: &mut dyn ServerHost,
+    target: EntityRef,
+    kind: StatusKind,
+    duration_ticks: u64,
+) {
+    let eid = target.id();
+    let now = state().lock().unwrap().tick;
+    let until = now + duration_ticks;
+    {
+        let mut st = state().lock().unwrap();
+        let entry = st.statuses.entry(eid).or_default();
+        match kind {
+            StatusKind::Burn => entry.burn_until = entry.burn_until.max(until),
+            StatusKind::Freeze => entry.freeze_until = entry.freeze_until.max(until),
+            StatusKind::Paralyze => entry.paralyze_until = entry.paralyze_until.max(until),
+            StatusKind::Bleed => entry.bleed_until = entry.bleed_until.max(until),
+        }
+    }
+    if let Some(keys) = KEYS.get().copied() {
+        let liv = LivingRef::new(target);
+        match kind {
+            StatusKind::Freeze => {
+                if let Some(slow) = keys.e_slowness {
+                    let _ = liv.add_effect(host, &ActiveEffect::new(slow, duration_ticks as i32, 3, false, true, true));
+                }
+            }
+            StatusKind::Paralyze => {
+                if let Some(slow) = keys.e_slowness {
+                    let _ = liv.add_effect(host, &ActiveEffect::new(slow, duration_ticks as i32, 2, false, true, true));
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn process_combat_statuses(host: &mut dyn ServerHost, level: LevelRef, now: u64) {
+    let Some(keys) = KEYS.get().copied() else { return };
+    let active_list: Vec<(u32, u8)> = {
+        let mut st = state().lock().unwrap();
+        st.statuses.retain(|_, s| s.mask(now) != 0);
+        st.statuses.iter().map(|(&id, s)| (id, s.mask(now))).collect()
+    };
+
+    for (eid, mask) in active_list {
+        let Some(ent) = host.entity(eid) else {
+            state().lock().unwrap().statuses.remove(&eid);
+            continue;
+        };
+        if !LivingRef::new(ent).alive(host).unwrap_or(false) {
+            state().lock().unwrap().statuses.remove(&eid);
+            continue;
+        }
+        let pos = ent.position(host).unwrap_or([0.0; 3]);
+        if (mask & StatusKind::Burn.bit()) != 0 {
+            let _ = ent.hurt(host, "minecraft:on_fire", 2.0, None, None);
+            let _ = level.send_particles(host, &ParticleOptions::simple(keys.p_flame), None, [pos[0], pos[1] + 0.9, pos[2]], [0.35, 0.35, 0.35], 0.04, 6);
+        }
+        if (mask & StatusKind::Bleed.bit()) != 0 {
+            let _ = ent.hurt(host, "minecraft:mob_attack", 2.5, None, None);
+            let _ = level.send_particles(host, &ParticleOptions::simple(keys.p_crit), None, [pos[0], pos[1] + 0.9, pos[2]], [0.35, 0.35, 0.35], 0.08, 6);
+        }
+        if (mask & StatusKind::Freeze.bit()) != 0 {
+            let _ = level.send_particles(host, &ParticleOptions::simple(keys.p_snow), None, [pos[0], pos[1] + 1.0, pos[2]], [0.4, 0.4, 0.4], 0.02, 6);
+        }
+        if (mask & StatusKind::Paralyze.bit()) != 0 {
+            let _ = ent.set_velocity(host, [0.0, -0.08, 0.0]);
+            let _ = level.send_particles(host, &ParticleOptions::simple(keys.p_end_rod), None, [pos[0], pos[1] + 1.0, pos[2]], [0.35, 0.4, 0.35], 0.05, 5);
+        }
+    }
+}
+
+// === Camp Merchant Shop Catalog ===
+#[derive(Clone, Copy)]
+pub struct ShopOffer {
+    pub name: &'static str,
+    pub cost_label: &'static str,
+    pub cost_count: u32,
+    pub give_count: u32,
+    pub is_sell: bool,
+    pub item_id: &'static str,
+}
+
+pub const SHOP_OFFERS: [ShopOffer; 12] = [
+    ShopOffer { name: "Esfera de Captura x4", cost_label: "2 Esmeraldas", cost_count: 2, give_count: 4, is_sell: false, item_id: "poke_beasts:capture_ball" },
+    ShopOffer { name: "Súper Esfera x3", cost_label: "4 Esmeraldas", cost_count: 4, give_count: 3, is_sell: false, item_id: "poke_beasts:great_ball" },
+    ShopOffer { name: "Esfera Oscura x3", cost_label: "5 Esmeraldas", cost_count: 5, give_count: 3, is_sell: false, item_id: "poke_beasts:dark_ball" },
+    ShopOffer { name: "Esfera Maestra x1", cost_label: "16 Esmeraldas", cost_count: 16, give_count: 1, is_sell: false, item_id: "poke_beasts:master_ball" },
+    ShopOffer { name: "Caramelo XP x2", cost_label: "3 Esmeraldas", cost_count: 3, give_count: 2, is_sell: false, item_id: "poke_beasts:xp_candy" },
+    ShopOffer { name: "Montura PokeBeast", cost_label: "4 Esmeraldas", cost_count: 4, give_count: 1, is_sell: false, item_id: "poke_beasts:beast_saddle" },
+    ShopOffer { name: "Látigo Domador", cost_label: "6 Esmeraldas", cost_count: 6, give_count: 1, is_sell: false, item_id: "poke_beasts:tamer_whip" },
+    ShopOffer { name: "Hoja Alfa", cost_label: "10 Esmeraldas", cost_count: 10, give_count: 1, is_sell: false, item_id: "poke_beasts:alpha_blade" },
+    ShopOffer { name: "Báculo Astral", cost_label: "12 Esmeraldas", cost_count: 12, give_count: 1, is_sell: false, item_id: "poke_beasts:astral_staff" },
+    ShopOffer { name: "Gorra Entrenador", cost_label: "5 Esmeraldas", cost_count: 5, give_count: 1, is_sell: false, item_id: "poke_beasts:trainer_helmet" },
+    ShopOffer { name: "Vender 8 Carne Podrida", cost_label: "8 Carne → 2 Esm.", cost_count: 8, give_count: 2, is_sell: true, item_id: "minecraft:rotten_flesh" },
+    ShopOffer { name: "Vender 6 Huesos", cost_label: "6 Huesos → 2 Esm.", cost_count: 6, give_count: 2, is_sell: true, item_id: "minecraft:bone" },
+];
+
+fn count_and_take_item(
+    host: &mut dyn ServerHost,
+    player: PlayerRef,
+    key: ItemKey,
+    needed: u32,
+) -> bool {
+    let Some(slots) = player.inventory_slots(host) else {
+        return false;
+    };
+    let total: u32 = slots
+        .iter()
+        .filter_map(|s| s.as_ref())
+        .filter(|s| s.item() == key)
+        .map(|s| s.count())
+        .sum();
+    if total < needed {
+        return false;
+    }
+    let mut rem = needed;
+    for (idx, slot) in slots.iter().enumerate() {
+        if rem == 0 {
+            break;
+        }
+        if let Some(st) = slot
+            && st.item() == key
+        {
+            let take = st.count().min(rem);
+            let left = st.count() - take;
+            let next = if left > 0 { ItemStack::new(key, left) } else { None };
+            let _ = player.set_inventory_slot(host, idx, next);
+            rem -= take;
+        }
+    }
+    true
+}
+
+fn handle_shop_buy(host: &mut dyn ServerHost, player: PlayerRef, offer_idx: usize) {
+    let Some(keys) = KEYS.get().copied() else { return };
+    let Some(offer) = SHOP_OFFERS.get(offer_idx) else { return };
+
+    let (pay_key, reward_key) = match offer_idx {
+        0 => (keys.v_emerald, keys.capture_ball),
+        1 => (keys.v_emerald, keys.great_ball),
+        2 => (keys.v_emerald, keys.dark_ball),
+        3 => (keys.v_emerald, keys.master_ball),
+        4 => (keys.v_emerald, keys.xp_candy),
+        5 => (keys.v_emerald, keys.saddle),
+        6 => (keys.v_emerald, keys.tamer_whip),
+        7 => (keys.v_emerald, keys.alpha_blade),
+        8 => (keys.v_emerald, keys.astral_staff),
+        9 => (keys.v_emerald, keys.trainer_helmet),
+        10 => (keys.v_rotten_flesh, keys.v_emerald),
+        11 => (keys.v_bone, keys.v_emerald),
+        _ => return,
+    };
+
+    if !count_and_take_item(host, player, pay_key, offer.cost_count) {
+        send_toast(host, player, 0xFF_F87171, "Recursos insuficientes", offer.cost_label);
+        return;
+    }
+    give_stack(host, player, reward_key, offer.give_count);
+    send_sound_hint(host, player, "poke_beasts:fx.capture_success", 0.85, 1.25);
+    send_toast(host, player, 0xFF_4ADE80, "¡Intercambio completado!", offer.name);
+}
+
+// === Trainer Outpost Camps (Structures + Nurse & Merchant NPCs) ===
+fn camps_path() -> Option<ConfigPath> {
+    ConfigPath::new("poke_beasts_camps.txt").ok()
+}
+
+fn ensure_camps_loaded(host: &dyn ServerHost) {
+    let mut st = state().lock().unwrap();
+    if st.camps_loaded {
+        return;
+    }
+    st.camps_loaded = true;
+    if let Some(p) = camps_path()
+        && let Ok(bytes) = host.data_files().read(&p)
+    {
+        for line in String::from_utf8_lossy(&bytes).lines() {
+            let parts: Vec<i32> = line.split(',').filter_map(|v| v.trim().parse().ok()).collect();
+            if parts.len() == 3 {
+                st.camp_centers.push([parts[0], parts[1], parts[2]]);
+            }
+        }
+    }
+}
+
+fn save_camps_disk(host: &dyn ServerHost, camps: &[[i32; 3]]) {
+    if let Some(p) = camps_path() {
+        let body: String = camps
+            .iter()
+            .map(|c| format!("{},{},{}\n", c[0], c[1], c[2]))
+            .collect();
+        let _ = host.data_files().write(&p, body.as_bytes());
+    }
+}
+
+fn is_natural_camp_ground(id: &str) -> bool {
+    matches!(
+        id,
+        "minecraft:grass_block"
+            | "minecraft:dirt"
+            | "minecraft:coarse_dirt"
+            | "minecraft:podzol"
+            | "minecraft:sand"
+            | "minecraft:red_sand"
+            | "minecraft:snow_block"
+            | "minecraft:stone"
+    )
+}
+
+fn is_replaceable_air(id: &str) -> bool {
+    id.contains("air")
+        || id.contains("grass")
+        || id.contains("fern")
+        || id.contains("flower")
+        || id.contains("snow")
+        || id.contains("bush")
+        || id.contains("dandelion")
+        || id.contains("poppy")
+}
+
+fn process_trainer_camps(host: &mut dyn ServerHost, level: LevelRef, _now: u64) {
+    let Some(keys) = KEYS.get().copied() else { return };
+    ensure_camps_loaded(host);
+
+    let players = host.players().server_players();
+    let Some(p) = players.first().copied() else { return };
+    let Some(ppos) = p.entity().position(host) else { return };
+    let px = ppos[0].floor() as i32;
+    let py = ppos[1].floor() as i32;
+    let pz = ppos[2].floor() as i32;
+
+    // Only build a new camp if none exists within 150 blocks
+    let has_nearby = {
+        let st = state().lock().unwrap();
+        st.camp_centers.iter().any(|c| {
+            let dx = (c[0] - px) as f64;
+            let dz = (c[2] - pz) as f64;
+            dx * dx + dz * dz < 150.0 * 150.0
+        })
+    };
+    if has_nearby {
+        return;
+    }
+
+    // Pick a candidate offset 34 blocks away in a pseudo-random direction
+    let (cx, cz) = {
+        let mut st = state().lock().unwrap();
+        let angle = rand_f32(&mut st) * std::f32::consts::TAU;
+        let dist = 34.0f32;
+        (px + (angle.cos() * dist) as i32, pz + (angle.sin() * dist) as i32)
+    };
+
+    // Find surface Y near player's altitude
+    let mut ground_y = None;
+    for y in ((py - 8).max(58)..=(py + 10).min(130)).rev() {
+        let below = level.block_state(host, [cx, y, cz]).map(|s| s.block().id(host));
+        let above = level.block_state(host, [cx, y + 1, cz]).map(|s| s.block().id(host));
+        if let (Some(b), Some(a)) = (below, above)
+            && is_natural_camp_ground(&b)
+            && is_replaceable_air(&a)
+        {
+            ground_y = Some(y);
+            break;
+        }
+    }
+    let Some(cy) = ground_y else { return };
+
+    // Verify 9x9 footprint is clear of player structures (only air/plants above cy)
+    for dx in -4..=4 {
+        for dz in -4..=4 {
+            if let Some(st) = level.block_state(host, [cx + dx, cy + 2, cz + dz])
+                && !is_replaceable_air(&st.block().id(host))
+            {
+                return;
+            }
+        }
+    }
+
+    // Build 9x9 Trainer Camp!
+    for dx in -4..=4 {
+        for dz in -4..=4 {
+            let floor_blk = if dx.abs() == 4 || dz.abs() == 4 {
+                keys.b_cobblestone
+            } else {
+                keys.b_oak_planks
+            };
+            let _ = level.set_block(host, [cx + dx, cy, cz + dz], floor_blk);
+            for dy in 1..=4 {
+                let _ = level.set_block(host, [cx + dx, cy + dy, cz + dz], keys.b_air);
+            }
+        }
+    }
+    // Corner fence posts + hanging lanterns
+    for &(dx, dz) in &[(-4, -4), (4, -4), (-4, 4), (4, 4)] {
+        let _ = level.set_block(host, [cx + dx, cy + 1, cz + dz], keys.b_oak_log);
+        let _ = level.set_block(host, [cx + dx, cy + 2, cz + dz], keys.b_oak_fence);
+        let _ = level.set_block(host, [cx + dx, cy + 3, cz + dz], keys.b_lantern);
+    }
+    // Central campfire
+    let _ = level.set_block(host, [cx, cy + 1, cz], keys.b_campfire);
+    // Nurse's Healing Machine (West side)
+    let _ = level.set_block(host, [cx - 2, cy + 1, cz - 2], keys.healing_machine_block);
+
+    // Red/White Nurse Tent canopy (West) & Blue/White Merchant Tent canopy (East)
+    for dz in -3..=-1 {
+        let _ = level.set_block(host, [cx - 3, cy + 1, cz + dz], keys.b_red_wool);
+        let _ = level.set_block(host, [cx - 3, cy + 2, cz + dz], keys.b_red_wool);
+        let _ = level.set_block(host, [cx - 2, cy + 3, cz + dz], keys.b_white_wool);
+        let _ = level.set_block(host, [cx - 3, cy + 3, cz + dz], keys.b_red_wool);
+
+        let _ = level.set_block(host, [cx + 3, cy + 1, cz + dz], keys.b_blue_wool);
+        let _ = level.set_block(host, [cx + 3, cy + 2, cz + dz], keys.b_blue_wool);
+        let _ = level.set_block(host, [cx + 2, cy + 3, cz + dz], keys.b_white_wool);
+        let _ = level.set_block(host, [cx + 3, cy + 3, cz + dz], keys.b_blue_wool);
+    }
+
+    // Spawn Nurse NPC & Merchant NPC
+    let nurse_pos = [f64::from(cx - 2) + 0.5, f64::from(cy + 1), f64::from(cz - 1) + 0.5];
+    if let Some(nurse) = level.spawn_mob(host, "minecraft:villager", nurse_pos, SpawnReason::Command) {
+        let _ = nurse.set_custom_name(host, Some(Text::literal("§d✚ Enfermera del Campamento")));
+        let _ = nurse.set_custom_name_visible(host, true);
+        let _ = MobRef::new(nurse).set_ai_paused(host, true);
+        state().lock().unwrap().camp_nurses.insert(nurse.id());
+    }
+    let merch_pos = [f64::from(cx + 2) + 0.5, f64::from(cy + 1), f64::from(cz - 1) + 0.5];
+    if let Some(merch) = level.spawn_mob(host, "minecraft:villager", merch_pos, SpawnReason::Command) {
+        let _ = merch.set_custom_name(host, Some(Text::literal("§6✦ Vendedor PokeBeasts")));
+        let _ = merch.set_custom_name_visible(host, true);
+        let _ = MobRef::new(merch).set_ai_paused(host, true);
+        state().lock().unwrap().camp_merchants.insert(merch.id());
+    }
+
+    let camps = {
+        let mut st = state().lock().unwrap();
+        st.camp_centers.push([cx, cy, cz]);
+        st.camp_centers.clone()
+    };
+    save_camps_disk(host, &camps);
+
+    for pl in host.players().server_players() {
+        send_toast(
+            host,
+            pl,
+            0xFF_38BDF8,
+            "⛺ ¡Campamento de Entrenadores descubierto!",
+            &format!("X:{cx} Y:{cy} Z:{cz} (Enfermera + Vendedor)"),
+        );
+    }
+}
+
+pub fn on_interact_camp_npc(
+    host: &mut dyn ServerHost,
+    player: PlayerRef,
+    target: EntityRef,
+) -> bool {
+    let tid = target.id();
+    let (is_nurse, is_merch) = {
+        let st = state().lock().unwrap();
+        (st.camp_nurses.contains(&tid), st.camp_merchants.contains(&tid))
+    };
+    // Also recognize NPCs after world reload by custom name
+    let name_str = target
+        .custom_name(host)
+        .map(|t| format!("{t:?}"))
+        .unwrap_or_default();
+    let nurse = is_nurse || name_str.contains("Enfermera del Campamento");
+    let merch = is_merch || name_str.contains("Vendedor PokeBeasts");
+
+    if nurse {
+        let uuid = player.uuid();
+        let healed = {
+            let mut st = state().lock().unwrap();
+            ensure_player_loaded(host, &mut st, uuid);
+            let mut count = 0usize;
+            if let Some(party) = st.parties.get_mut(&uuid) {
+                for b in party.iter_mut() {
+                    b.hp = b.max_hp;
+                    count += 1;
+                }
+                let cloned = party.clone();
+                save_list_disk(host, party_path(uuid), &cloned);
+            }
+            count
+        };
+        if let Some(keys) = KEYS.get().copied()
+            && let Some(level) = target.level(host)
+            && let Some(pos) = target.position(host)
+        {
+            let _ = level.send_particles(host, &ParticleOptions::simple(keys.p_heart), None, [pos[0], pos[1] + 1.4, pos[2]], [0.6, 0.4, 0.6], 0.05, 16);
+        }
+        send_sound_hint(host, player, "poke_beasts:fx.capture_success", 0.9, 1.3);
+        send_toast(
+            host,
+            player,
+            0xFF_F472B6,
+            "✚ Enfermera del Campamento",
+            &format!("¡Tu equipo ({healed}) ha sido curado al 100%!"),
+        );
+        sync_player(host, player);
+        return true;
+    }
+
+    if merch {
+        let _ = player.send_payload(
+            host,
+            &PayloadId(PAYLOAD_S2C.into()),
+            PayloadBytes(vec![S2C_OPEN_SHOP]),
+        );
+        return true;
+    }
+    false
 }

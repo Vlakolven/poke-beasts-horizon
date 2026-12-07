@@ -109,6 +109,41 @@ impl MountKind {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
+pub enum StatusKind {
+    Burn = 0,     // Quemado: daño de fuego por tick + llamas
+    Freeze = 1,   // Congelado: lentitud extrema + copos de nieve
+    Paralyze = 2, // Paralizado: aturdimiento eléctrico + chispas
+    Bleed = 3,    // Sangrado: daño crítico continuo
+}
+
+impl StatusKind {
+    pub const ALL: [StatusKind; 4] = [Self::Burn, Self::Freeze, Self::Paralyze, Self::Bleed];
+
+    pub fn bit(self) -> u8 {
+        1u8 << (self as u8)
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Burn => "QUEM",
+            Self::Freeze => "CONG",
+            Self::Paralyze => "PARA",
+            Self::Bleed => "SANG",
+        }
+    }
+
+    pub fn color(self) -> u32 {
+        match self {
+            Self::Burn => 0xFF_FF6A2B,
+            Self::Freeze => 0xFF_64E2FF,
+            Self::Paralyze => 0xFF_FFD84A,
+            Self::Bleed => 0xFF_E63956,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
 pub enum SpecialAbility {
     FeralBite = 0,     // Lobo, Zorro, Tigre, Gato, Ocelote: veloz + sangrado
     SeismicSlam = 1,   // Oso Polar, Oso de Bosque, Elefante, Gólem: golpe AoE + knockback + lentitud
@@ -122,6 +157,14 @@ pub enum SpecialAbility {
     ShadowBlink = 9,   // Acechador Sombrío, Enderman, Wither Skeleton, Warden: golpe sombrío + ceguera
     MagmaBreath = 10,  // Draco de Magma, Blaze, Ghast, Strider, Magma Cube: aliento ígneo AoE
     StormBolt = 11,    // Grifo de Tormenta, Creeper, Esqueleto, Pillager: descarga eléctrica en cadena
+    FlameDash = 12,    // Embestida ígnea + Quemadura
+    FrostFang = 13,    // Colmillo helado + Congelación
+    ThunderClap = 14,  // Trueno aturdidor + Parálisis
+    RazorClaw = 15,    // Garra cortante + Sangrado
+    Earthquake = 16,   // Temblor terrestre AoE + empuje
+    AquaJet = 17,      // Chorro acuático veloz
+    GaleSlash = 18,    // Tajo huracanado AoE
+    VoidPulse = 19,    // Pulso abisal sombrío + parálisis
 }
 
 impl SpecialAbility {
@@ -139,15 +182,62 @@ impl SpecialAbility {
             Self::ShadowBlink => "Paso Sombrío",
             Self::MagmaBreath => "Aliento de Magma",
             Self::StormBolt => "Descarga Eléctrica",
+            Self::FlameDash => "Embestida Ígnea",
+            Self::FrostFang => "Colmillo Helado",
+            Self::ThunderClap => "Trueno Aturdidor",
+            Self::RazorClaw => "Garra Cortante",
+            Self::Earthquake => "Terremoto",
+            Self::AquaJet => "Chorro Acuático",
+            Self::GaleSlash => "Tajo Huracán",
+            Self::VoidPulse => "Pulso Abisal",
         }
     }
 
     pub fn cooldown_ticks(self) -> u64 {
         match self {
-            Self::FeralBite | Self::TidalSurge | Self::SkyDive => 140,    // 7s
-            Self::VenomSwarm | Self::FrostNova | Self::StormBolt => 180,  // 9s
-            Self::SeismicSlam | Self::ShadowBlink | Self::MagmaBreath => 200, // 10s
-            Self::RoyalRoar | Self::AegisShell | Self::ZenHeal => 240,    // 12s
+            Self::FeralBite | Self::TidalSurge | Self::SkyDive | Self::RazorClaw | Self::AquaJet => 120,
+            Self::FlameDash | Self::FrostFang | Self::GaleSlash => 140,
+            Self::VenomSwarm | Self::FrostNova | Self::StormBolt | Self::ThunderClap => 170,
+            Self::SeismicSlam | Self::ShadowBlink | Self::MagmaBreath | Self::Earthquake | Self::VoidPulse => 190,
+            Self::RoyalRoar | Self::AegisShell | Self::ZenHeal => 220,
+        }
+    }
+
+    /// Optional combat status inflicted on hit: (StatusKind, chance 0.0..=1.0).
+    pub fn status_effect(self) -> Option<(StatusKind, f32)> {
+        match self {
+            Self::MagmaBreath | Self::FlameDash => Some((StatusKind::Burn, 0.85)),
+            Self::FrostNova | Self::FrostFang => Some((StatusKind::Freeze, 0.85)),
+            Self::StormBolt | Self::ThunderClap | Self::VoidPulse => Some((StatusKind::Paralyze, 0.80)),
+            Self::FeralBite | Self::RazorClaw | Self::VenomSwarm => Some((StatusKind::Bleed, 0.85)),
+            _ => None,
+        }
+    }
+
+    /// 3D attack animation kind: 0=Lunge/Bite, 1=Slash/Wing, 2=Slam, 3=Breath/Roar.
+    pub fn anim_kind(self) -> u8 {
+        match self {
+            Self::FeralBite | Self::TidalSurge | Self::FlameDash | Self::FrostFang | Self::AquaJet => 0,
+            Self::SkyDive | Self::ShadowBlink | Self::RazorClaw | Self::GaleSlash => 1,
+            Self::SeismicSlam | Self::Earthquake | Self::ThunderClap => 2,
+            Self::RoyalRoar | Self::VenomSwarm | Self::FrostNova | Self::AegisShell
+            | Self::ZenHeal | Self::MagmaBreath | Self::StormBolt | Self::VoidPulse => 3,
+        }
+    }
+
+    pub fn color(self) -> u32 {
+        match self {
+            Self::MagmaBreath | Self::FlameDash => 0xFF_FF6A2B,
+            Self::FrostNova | Self::FrostFang => 0xFF_64E2FF,
+            Self::StormBolt | Self::ThunderClap => 0xFF_FFD84A,
+            Self::FeralBite | Self::RazorClaw | Self::VenomSwarm => 0xFF_E63956,
+            Self::TidalSurge | Self::AquaJet => 0xFF_38BDF8,
+            Self::SkyDive | Self::GaleSlash => 0xFF_93C5FD,
+            Self::ShadowBlink | Self::VoidPulse => 0xFF_A855F7,
+            Self::SeismicSlam | Self::Earthquake => 0xFF_D97706,
+            Self::ZenHeal => 0xFF_4ADE80,
+            Self::AegisShell => 0xFF_94A3B8,
+            Self::RoyalRoar => 0xFF_FBBF24,
         }
     }
 }
@@ -227,6 +317,37 @@ pub struct SpeciesInfo {
 }
 
 impl SpeciesInfo {
+    /// 4-move combat kit for this species: Slot 0 is its signature ability, Slots 1..3 are
+    /// distinct elemental/role abilities.
+    pub fn moveset(&self) -> [SpecialAbility; 4] {
+        use Element::*;
+        use SpecialAbility::*;
+        let pool: [SpecialAbility; 6] = match self.element {
+            Fire => [MagmaBreath, FlameDash, RazorClaw, RoyalRoar, Earthquake, AegisShell],
+            Water => [TidalSurge, AquaJet, FrostFang, ZenHeal, AegisShell, GaleSlash],
+            Ice => [FrostNova, FrostFang, SeismicSlam, AegisShell, GaleSlash, RazorClaw],
+            Nature => [VenomSwarm, ZenHeal, RazorClaw, Earthquake, AegisShell, FeralBite],
+            Earth => [SeismicSlam, Earthquake, AegisShell, RoyalRoar, FeralBite, RazorClaw],
+            Storm => [StormBolt, ThunderClap, GaleSlash, SkyDive, RazorClaw, RoyalRoar],
+            Air => [SkyDive, GaleSlash, ThunderClap, RazorClaw, ZenHeal, RoyalRoar],
+            Steel => [AegisShell, SeismicSlam, RazorClaw, ThunderClap, RoyalRoar, Earthquake],
+            Shadow => [ShadowBlink, VoidPulse, FeralBite, VenomSwarm, RazorClaw, GaleSlash],
+            Beast => [FeralBite, RazorClaw, RoyalRoar, SeismicSlam, FlameDash, ZenHeal],
+        };
+        let mut out = [self.ability; 4];
+        let mut idx = 1usize;
+        for cand in pool {
+            if idx >= 4 {
+                break;
+            }
+            if !out[..idx].contains(&cand) {
+                out[idx] = cand;
+                idx += 1;
+            }
+        }
+        out
+    }
+
     /// True if this species triggers the Nearby Rare/Boss Radar when spotted in the wild.
     pub fn is_rare(&self) -> bool {
         self.catch_rate <= 0.24 || (self.is_custom && self.is_monster)

@@ -12,7 +12,7 @@ pub const OP_TOGGLE_DEPLOY: u8 = 2;    // [slot]
 pub const OP_SET_ORDER: u8 = 3;        // [slot, order]
 pub const OP_RELEASE: u8 = 5;          // [slot]
 pub const OP_ATTACK_LOOK: u8 = 6;      // [slot]
-pub const OP_USE_SPECIAL: u8 = 7;      // [slot]
+pub const OP_USE_SPECIAL: u8 = 7;      // [slot] or [slot, ability_idx]
 pub const OP_TOGGLE_MOUNT: u8 = 8;     // [slot]
 pub const OP_MOUNT_INPUT: u8 = 9;      // [flags_u8, yaw_f32, pitch_f32]
 pub const OP_MOVE_TO_PC: u8 = 10;      // [party_slot]
@@ -27,6 +27,7 @@ pub const OP_CHALLENGE_DUEL: u8 = 18;  // [peer_idx]
 pub const OP_ACCEPT_DUEL: u8 = 19;     // []
 pub const OP_DECLINE_DUEL: u8 = 20;    // []
 pub const OP_TAG_SWAP: u8 = 21;        // [target_slot] instant combat recall + deploy!
+pub const OP_SHOP_BUY: u8 = 22;        // [offer_idx] buy/sell at Camp Merchant
 
 // Mount input bitflags
 pub const MFLAG_FWD: u8 = 1 << 0;
@@ -47,6 +48,8 @@ pub const S2C_TOAST: u8 = 6;
 pub const S2C_CAPTURE_CINEMATIC: u8 = 7;
 pub const S2C_VS_BANNER: u8 = 8;
 pub const S2C_SOUND_HINT: u8 = 9;
+pub const S2C_ATTACK_ANIM: u8 = 10;
+pub const S2C_OPEN_SHOP: u8 = 11;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
@@ -88,6 +91,8 @@ pub struct NearbyBarInfo {
     pub catch_pct: u8,
     /// Non-empty when a wild monster is telegraphing/using a special ability.
     pub alert: String,
+    /// Active combat status bitmask (bit 0=Burn, 1=Freeze, 2=Paralyze, 3=Bleed).
+    pub status_mask: u8,
 }
 
 /// Nightfall stance per player:
@@ -154,6 +159,13 @@ pub struct VsBannerPacket {
     pub right_player: String,
     pub right_kind: String,
     pub right_beast: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct AttackAnimPacket {
+    pub entity_id: u32,
+    pub anim_kind: u8,
+    pub duration_ticks: u8,
 }
 
 // === Low-level binary helpers ===
@@ -407,6 +419,7 @@ pub fn encode_nearby_bars(bars: &[NearbyBarInfo]) -> Vec<u8> {
         put_u8(&mut buf, flags);
         put_u8(&mut buf, b.catch_pct);
         put_str(&mut buf, &b.alert);
+        put_u8(&mut buf, b.status_mask);
     }
     buf
 }
@@ -432,6 +445,7 @@ pub fn decode_nearby_bars(data: &[u8]) -> Option<Vec<NearbyBarInfo>> {
         let rank = (flags >> 2) & 0x0F;
         let catch_pct = get_u8(data, &mut i)?;
         let alert = get_str(data, &mut i)?;
+        let status_mask = get_u8(data, &mut i).unwrap_or(0);
         out.push(NearbyBarInfo {
             entity_id,
             pos: [x, y, z],
@@ -446,6 +460,7 @@ pub fn decode_nearby_bars(data: &[u8]) -> Option<Vec<NearbyBarInfo>> {
             rank,
             catch_pct,
             alert,
+            status_mask,
         });
     }
     Some(out)
@@ -617,4 +632,25 @@ pub fn encode_rename(slot: u8, name: &str) -> Vec<u8> {
     put_u8(&mut buf, slot);
     put_str(&mut buf, name);
     buf
+}
+
+pub fn encode_attack_anim(pkt: &AttackAnimPacket) -> Vec<u8> {
+    let mut buf = Vec::with_capacity(8);
+    put_u8(&mut buf, S2C_ATTACK_ANIM);
+    put_u32(&mut buf, pkt.entity_id);
+    put_u8(&mut buf, pkt.anim_kind);
+    put_u8(&mut buf, pkt.duration_ticks);
+    buf
+}
+
+pub fn decode_attack_anim(data: &[u8]) -> Option<AttackAnimPacket> {
+    let mut i = 1;
+    let entity_id = get_u32(data, &mut i)?;
+    let anim_kind = get_u8(data, &mut i)?;
+    let duration_ticks = get_u8(data, &mut i)?;
+    Some(AttackAnimPacket {
+        entity_id,
+        anim_kind,
+        duration_ticks,
+    })
 }

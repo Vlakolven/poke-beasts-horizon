@@ -173,6 +173,24 @@ impl Hooks for PokeBeastsMod {
         if event.hand != Hand::Main {
             return None;
         }
+        // Right-clicking a Camp Nurse or Camp Merchant works even with an empty hand!
+        if let Some(target) = shost.entity(event.entity as u32)
+            && let Some(t_pos) = target.position(shost)
+            && let Some(player) = shost
+                .players()
+                .server_players()
+                .into_iter()
+                .filter_map(|p| {
+                    let pp = p.entity().position(shost)?;
+                    let d2 = server::dist_sq(pp, t_pos);
+                    (d2 <= 49.0).then_some((d2, p))
+                })
+                .min_by(|a, b| a.0.total_cmp(&b.0))
+                .map(|(_, p)| p)
+            && server::on_interact_camp_npc(shost, player, target)
+        {
+            return Some(InteractionResult::SuccessServer);
+        }
         let stack = event.stack?;
         let item = stack.item();
 
@@ -457,6 +475,7 @@ mod tests {
             rank: 3,
             catch_pct: 64,
             alert: "! Tormenta Glacial".into(),
+            status_mask: 0b0101,
         }];
         let b_out = decode_nearby_bars(&encode_nearby_bars(&bars)).expect("decode bars");
         assert_eq!(b_out, bars);
@@ -527,5 +546,37 @@ mod tests {
         // Clear misses do not match.
         assert!(!custom_body_hit([13.0, 65.0, 20.0], [10.0, 64.0, 20.0], "poke_beasts:gorilla"));
         assert!(!custom_body_hit([10.0, 67.5, 20.0], [10.0, 64.0, 20.0], "poke_beasts:gorilla"));
+    }
+
+    #[test]
+    fn v33_movesets_attack_anim_and_shop() {
+        use crate::net::{decode_attack_anim, encode_attack_anim, AttackAnimPacket};
+        use crate::server::SHOP_OFFERS;
+        use crate::species::SPECIES;
+
+        // Every single species has 4 distinct abilities in its moveset, with slot 0 == signature ability
+        for sp in SPECIES {
+            let ms = sp.moveset();
+            assert_eq!(ms[0], sp.ability, "slot 0 mismatch for {}", sp.id);
+            for i in 0..4 {
+                for j in (i + 1)..4 {
+                    assert_ne!(ms[i], ms[j], "duplicate move in {} moveset", sp.id);
+                }
+            }
+        }
+
+        // AttackAnimPacket wire roundtrip
+        let pkt = AttackAnimPacket {
+            entity_id: 4242,
+            anim_kind: 2,
+            duration_ticks: 14,
+        };
+        assert_eq!(decode_attack_anim(&encode_attack_anim(&pkt)).unwrap(), pkt);
+
+        // Shop catalog non-empty and all offers have positive counts
+        assert_eq!(SHOP_OFFERS.len(), 12);
+        for offer in &SHOP_OFFERS {
+            assert!(offer.cost_count > 0 && offer.give_count > 0);
+        }
     }
 }
