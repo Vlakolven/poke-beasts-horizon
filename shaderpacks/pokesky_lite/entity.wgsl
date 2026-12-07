@@ -10,12 +10,17 @@ fn entity(input: EntityInput) -> Surface {
         discard;
     }
 
-    // Hide entities on upper floors above the active Dungeons cutaway ceiling plane
+    // Hide entities on upper floors above `cut_y` or lower indoor floors below `floor_y`
     let cut_rad = frame.mods[0].w;
     if cut_rad > 0.25 {
         let wp = input.position + frame.camera_position;
         let cut_y = frame.mods[0].y;
-        if wp.y > cut_y + 0.35 && length(wp.xz - frame.mods[0].xz) < cut_rad + (wp.y - cut_y) * 0.45 {
+        let floor_y = frame.mods[1].x;
+        let d_xz = length(wp.xz - frame.mods[0].xz);
+        if wp.y > cut_y + 0.35 && d_xz < cut_rad + (wp.y - cut_y) * 0.45 {
+            discard;
+        }
+        if wp.y < floor_y && d_xz < cut_rad + 6.0 && input.light.y < 0.55 {
             discard;
         }
     }

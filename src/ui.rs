@@ -8,9 +8,9 @@ use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use mod_api::{
-    CameraPoseEvent, CameraType, ClientHost, ComputeFovEvent, ConfigPath, Corner, CrosshairTarget,
-    DrawContext, EntityRef, GuiEntity, GuiEntityLook, GuiEntityView, ItemKey, MovementInputEvent,
-    PayloadBytes, PayloadId, ShaderParamsEvent, SoundPlay,
+    CalculatePlayerTurnEvent, CameraPoseEvent, CameraType, ClientHost, ComputeFovEvent, ConfigPath,
+    Corner, CrosshairTarget, DrawContext, EntityRef, GuiEntity, GuiEntityLook, GuiEntityView,
+    ItemKey, MovementInputEvent, PayloadBytes, PayloadId, ShaderParamsEvent, SoundPlay,
 };
 
 use crate::model::{BeastEntry, BeastOrder, TrainerBuffs, EVOLUTION_LEVEL, MAX_PARTY, MAX_PC};
@@ -38,10 +38,18 @@ static ACTIVE_SCALE_PCT: AtomicU8 = AtomicU8::new(100);
 static DUNGEONS_CAM_ENABLED: AtomicBool = AtomicBool::new(false);
 static DUNGEONS_CAM_ROTATE: AtomicBool = AtomicBool::new(false);
 static DUNGEONS_CUTAWAY_ENABLED: AtomicBool = AtomicBool::new(true);
+static DUNGEONS_CAM_ZOOM: AtomicU8 = AtomicU8::new(1); // 0=Cerca, 1=Normal, 2=Lejos
 
 const DUNGEONS_FIXED_YAW: f32 = 45.0;
 const DUNGEONS_PITCH_DEG: f32 = 50.0;
-const DUNGEONS_CAM_DIST: f64 = 13.5;
+
+fn dungeons_cam_dist() -> f64 {
+    match DUNGEONS_CAM_ZOOM.load(Ordering::Relaxed) {
+        0 => 9.5,
+        2 => 18.0,
+        _ => 13.5,
+    }
+}
 
 fn ui_scale() -> f32 {
     f32::from(ACTIVE_SCALE_PCT.load(Ordering::Relaxed).clamp(75, 130)) / 100.0
@@ -51,11 +59,20 @@ fn ui_scale() -> f32 {
 pub enum ScreenMode {
     #[default]
     Main,
+    SettingsMenu,
+    CompendiumMenu,
     HealingMachine,
     RadialWheel,
     Shop,
     WorldMap,
-    BeastSheet,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub enum CompendiumTab {
+    #[default]
+    Recipes,
+    Guide,
+    Bestiary,
 }
 
 #[derive(Clone, Debug)]
@@ -93,8 +110,8 @@ pub fn set_screen_mode(mode: ScreenMode) {
 
 pub fn open_recipes_tab() {
     let mut cs = state().lock().unwrap();
-    cs.screen_mode = ScreenMode::Main;
-    cs.tab = MainTab::Recipes;
+    cs.screen_mode = ScreenMode::CompendiumMenu;
+    cs.compendium_tab = CompendiumTab::Recipes;
     cs.queue_sound("poke_beasts:ui.open", 0.55, 1.08);
 }
 
@@ -155,10 +172,7 @@ pub enum MainTab {
     #[default]
     Team,
     PcBox,
-    Bestiary,
-    Recipes,
-    Guide,
-    Settings,
+    BeastInfo,
 }
 
 #[derive(Clone)]
@@ -194,6 +208,7 @@ pub struct ClientState {
 
     pub selected_slot: usize,
     pub tab: MainTab,
+    pub compendium_tab: CompendiumTab,
     pub pc_page: usize,
     pub bestiary_page: usize,
     pub recipe_idx: usize,
@@ -240,12 +255,16 @@ pub struct ClientState {
     pub marker_kind_sel: u8,
     pub markers: Vec<MapMarker>,
 
-    // v3.5.0: Minecraft Dungeons isometric camera & dynamic multi-story roof cutaway
+    // v3.6.0: Minecraft Dungeons isometric camera, zoom, smooth interpolation & floor/ceiling cutaway
     pub dungeons_cam: bool,
     pub dungeons_rotate: bool,
     pub dungeons_cutaway: bool,
+    pub dungeons_zoom: u8,
     pub dungeons_prev_cam: Option<CameraType>,
+    pub cam_prev_pos: Option<[f64; 3]>,
+    pub cam_curr_pos: Option<[f64; 3]>,
     pub cutaway_y_smooth: f32,
+    pub cutaway_floor_y_smooth: f32,
     pub cutaway_rad_smooth: f32,
 }
 
@@ -267,6 +286,7 @@ impl Default for ClientState {
             last_render_ms: 0,
             selected_slot: 0,
             tab: MainTab::Team,
+            compendium_tab: CompendiumTab::Recipes,
             pc_page: 0,
             bestiary_page: 0,
             recipe_idx: 0,
@@ -310,8 +330,12 @@ impl Default for ClientState {
             dungeons_cam: false,
             dungeons_rotate: false,
             dungeons_cutaway: true,
+            dungeons_zoom: 1,
             dungeons_prev_cam: None,
+            cam_prev_pos: None,
+            cam_curr_pos: None,
             cutaway_y_smooth: 0.0,
+            cutaway_floor_y_smooth: 0.0,
             cutaway_rad_smooth: 0.0,
         }
     }
@@ -471,7 +495,7 @@ pub fn on_client_tick(host: &mut dyn ClientHost) {
     let mut open_beast_ui = false;
     let mut close_now = false;
     let mut need_load_prefs = false;
-    let mut save_prefs_snap: Option<(u8, u8, bool, bool, bool, Vec<MapMarker>)> = None;
+    let mut save_prefs_snap: Option<(u8, u8, bool, bool, bool, u8, Vec<MapMarker>)> = None;
     let mut cin_cam_switch: Option<CameraType> = None;
     let riding;
 
@@ -490,6 +514,7 @@ pub fn on_client_tick(host: &mut dyn ClientHost) {
                 cs.dungeons_cam,
                 cs.dungeons_rotate,
                 cs.dungeons_cutaway,
+                cs.dungeons_zoom,
                 cs.markers.clone(),
             ));
         }
@@ -561,7 +586,31 @@ pub fn on_client_tick(host: &mut dyn ClientHost) {
             }
         }
 
-        // Update multi-story indoor roof cutaway height & radius when Dungeons camera is active.
+        // Track previous & current player position once per tick for silky-smooth 60+ FPS camera interpolation (zero jitter!).
+        if let Some(anchor) = host.camera_entity()
+            && let Some(pos) = anchor.position(host)
+        {
+            match cs.cam_curr_pos {
+                Some(prev) => {
+                    let d2 = (pos[0] - prev[0]).powi(2)
+                        + (pos[1] - prev[1]).powi(2)
+                        + (pos[2] - prev[2]).powi(2);
+                    if d2 > 16.0 {
+                        cs.cam_prev_pos = Some(pos);
+                        cs.cam_curr_pos = Some(pos);
+                    } else {
+                        cs.cam_prev_pos = Some(prev);
+                        cs.cam_curr_pos = Some(pos);
+                    }
+                }
+                None => {
+                    cs.cam_prev_pos = Some(pos);
+                    cs.cam_curr_pos = Some(pos);
+                }
+            }
+        }
+
+        // Update multi-story indoor ceiling & floor cutaway planes when Dungeons camera is active.
         if cs.dungeons_cam && cs.dungeons_cutaway && !cin_active {
             if let Some(anchor) = host.camera_entity()
                 && let Some(pos) = anchor.position(host)
@@ -572,10 +621,14 @@ pub fn on_client_tick(host: &mut dyn ClientHost) {
                     DUNGEONS_FIXED_YAW
                 };
                 if let Some(target_y) = detect_indoor_ceiling_y(host, anchor, pos, cam_yaw) {
+                    let target_floor_y = pos[1].floor() as f32 - 1.05;
                     if cs.cutaway_rad_smooth < 0.25 {
                         cs.cutaway_y_smooth = target_y;
+                        cs.cutaway_floor_y_smooth = target_floor_y;
                     } else {
                         cs.cutaway_y_smooth += (target_y - cs.cutaway_y_smooth) * 0.28;
+                        cs.cutaway_floor_y_smooth +=
+                            (target_floor_y - cs.cutaway_floor_y_smooth) * 0.35;
                     }
                     cs.cutaway_rad_smooth += (12.5 - cs.cutaway_rad_smooth) * 0.25;
                 } else {
@@ -623,7 +676,8 @@ pub fn on_client_tick(host: &mut dyn ClientHost) {
         if let Some(sl) = cs.open_beast_ui_queued.take() {
             cs.beast_sheet_slot = usize::from(sl);
             cs.selected_slot = usize::from(sl);
-            cs.screen_mode = ScreenMode::BeastSheet;
+            cs.screen_mode = ScreenMode::Main;
+            cs.tab = MainTab::BeastInfo;
             open_beast_ui = true;
         }
         if cs.tick.is_multiple_of(40) {
@@ -651,8 +705,8 @@ pub fn on_client_tick(host: &mut dyn ClientHost) {
     if need_load_prefs {
         load_client_prefs(host);
     }
-    if let Some((sk, sc, dcam, drot, dcut, mk)) = save_prefs_snap {
-        save_client_prefs(host, sk, sc, dcam, drot, dcut, &mk);
+    if let Some((sk, sc, dcam, drot, dcut, dzoom, mk)) = save_prefs_snap {
+        save_client_prefs(host, sk, sc, dcam, drot, dcut, dzoom, &mk);
     }
 
     if close_now {
@@ -690,6 +744,17 @@ pub fn on_client_tick(host: &mut dyn ClientHost) {
             set_screen_mode(ScreenMode::WorldMap);
             let _ = host.mod_screen_open(crate::ID);
             send_list.push(vec![OP_REQUEST_MAP]);
+        }
+        // Key [O] opens the separate Camera, Zoom & Interface Settings menu!
+        if host.consume_click(crate::ID, crate::KEY_SETTINGS_MENU) {
+            set_screen_mode(ScreenMode::SettingsMenu);
+            let _ = host.mod_screen_open(crate::ID);
+        }
+        // Key [J] opens the separate Recipes, Guide & Bestiary Compendium menu!
+        if host.consume_click(crate::ID, crate::KEY_COMPENDIUM_MENU) {
+            set_screen_mode(ScreenMode::CompendiumMenu);
+            let _ = host.mod_screen_open(crate::ID);
+            send_list.push(vec![OP_REQUEST_SYNC]);
         }
         // Key [K] toggles Minecraft Dungeons isometric top-down camera!
         if host.consume_click(crate::ID, crate::KEY_DUNGEONS_CAM) {
@@ -740,6 +805,28 @@ pub fn on_client_tick(host: &mut dyn ClientHost) {
                 if had_active {
                     send_list.push(vec![OP_TAG_SWAP, next as u8]);
                 }
+            }
+        }
+
+        // Fixed Dungeons camera: WASD decides character facing rotation (NOT the mouse!)
+        if is_dungeons_cam_active()
+            && !is_cinematic_active()
+            && !DUNGEONS_CAM_ROTATE.load(Ordering::Relaxed)
+            && !riding
+        {
+            let fwd = (if is_vanilla_down(host, "key.forward") { 1.0 } else { 0.0 })
+                - (if is_vanilla_down(host, "key.back") { 1.0 } else { 0.0 });
+            let strafe = (if is_vanilla_down(host, "key.left") { 1.0 } else { 0.0 })
+                - (if is_vanilla_down(host, "key.right") { 1.0 } else { 0.0 });
+            if (fwd != 0.0 || strafe != 0.0)
+                && let Some(cur_yaw) = host
+                    .camera_entity()
+                    .and_then(|e| e.rotation(host))
+                    .map(|r| r[0])
+            {
+                let target_yaw = dungeons_wasd_facing_yaw(fwd, strafe, DUNGEONS_FIXED_YAW);
+                let next_yaw = shortest_angle_step(cur_yaw, target_yaw, 0.42);
+                let _ = host.set_local_rotation(next_yaw, 0.0);
             }
         }
 
@@ -801,6 +888,53 @@ pub fn should_hide_first_person_hand() -> bool {
     is_cinematic_active() || is_dungeons_cam_active()
 }
 
+/// Disables mouse player turning when fixed Dungeons camera is active (WASD rotates character instead).
+pub fn on_calculate_player_turn(event: &mut CalculatePlayerTurnEvent) {
+    if is_dungeons_cam_active()
+        && !is_cinematic_active()
+        && !DUNGEONS_CAM_ROTATE.load(Ordering::Relaxed)
+    {
+        event.mouse_sensitivity = 0.0;
+    }
+}
+
+/// Target Minecraft yaw (degrees) that faces the screen-aligned WASD movement direction.
+pub fn dungeons_wasd_facing_yaw(fwd: f32, strafe: f32, cam_yaw_deg: f32) -> f32 {
+    let y = cam_yaw_deg.to_radians();
+    let dx = strafe * y.cos() - fwd * y.sin();
+    let dz = fwd * y.cos() + strafe * y.sin();
+    (-dx).atan2(dz).to_degrees()
+}
+
+/// Shortest-arc angular interpolation (degrees) for smooth character turning.
+pub fn shortest_angle_step(current_deg: f32, target_deg: f32, alpha: f32) -> f32 {
+    let mut diff = (target_deg - current_deg) % 360.0;
+    if diff > 180.0 {
+        diff -= 360.0;
+    } else if diff < -180.0 {
+        diff += 360.0;
+    }
+    current_deg + diff * alpha.clamp(0.0, 1.0)
+}
+
+fn interpolated_player_pos(host: &dyn ClientHost, partial: f32) -> Option<[f64; 3]> {
+    let (prev, curr) = {
+        let Ok(cs) = state().try_lock() else {
+            return host.camera_entity().and_then(|e| e.position(host));
+        };
+        (cs.cam_prev_pos, cs.cam_curr_pos)
+    };
+    if let (Some(p), Some(c)) = (prev, curr) {
+        let t = f64::from(partial.clamp(0.0, 1.0));
+        return Some([
+            p[0] + (c[0] - p[0]) * t,
+            p[1] + (c[1] - p[1]) * t,
+            p[2] + (c[2] - p[2]) * t,
+        ]);
+    }
+    host.camera_entity().and_then(|e| e.position(host))
+}
+
 /// Pure screen-aligned WASD remapping for fixed-yaw isometric camera.
 pub fn remap_dungeons_movement(
     fwd: f32,
@@ -838,30 +972,34 @@ pub fn on_movement_input(host: &dyn ClientHost, event: &mut MovementInputEvent) 
     event.strafe = ns;
 }
 
-/// Hands dynamic multi-story roof cutaway parameters to `PokeSky Lite` (`frame.mods[0]`).
+/// Hands dynamic multi-story ceiling & floor cutaway planes to `PokeSky Lite` (`frame.mods[0..1]`).
 pub fn on_shader_params(host: &dyn ClientHost, event: &mut ShaderParamsEvent<'_>) {
     if !is_dungeons_cam_active()
         || is_cinematic_active()
         || !DUNGEONS_CUTAWAY_ENABLED.load(Ordering::Relaxed)
     {
         event.params[0] = [0.0; 4];
+        event.params[1] = [0.0; 4];
         return;
     }
-    let (cut_y, cut_rad) = {
+    let (cut_y, floor_y, cut_rad) = {
         let Ok(cs) = state().try_lock() else {
             return;
         };
-        (cs.cutaway_y_smooth, cs.cutaway_rad_smooth)
+        (cs.cutaway_y_smooth, cs.cutaway_floor_y_smooth, cs.cutaway_rad_smooth)
     };
     if cut_rad <= 0.1 {
         event.params[0] = [0.0; 4];
+        event.params[1] = [0.0; 4];
         return;
     }
-    let Some(pos) = host.camera_entity().and_then(|e| e.position(host)) else {
+    let Some(pos) = interpolated_player_pos(host, event.partial) else {
         event.params[0] = [0.0; 4];
+        event.params[1] = [0.0; 4];
         return;
     };
     event.params[0] = [pos[0] as f32, cut_y, pos[2] as f32, cut_rad];
+    event.params[1] = [floor_y, 0.0, 0.0, 0.0];
 }
 
 /// Scans columns above the player's current floor to find the lowest solid ceiling Y (works on any story!).
@@ -1140,7 +1278,7 @@ pub fn on_camera_pose(host: &dyn ClientHost, event: &mut CameraPoseEvent<'_>) {
         return;
     }
 
-    // Minecraft Dungeons isometric top-down camera (fixed horizontal yaw by default, or free rotation if enabled!)
+    // Minecraft Dungeons isometric top-down camera (smooth sub-tick interpolated position — zero jitter!)
     if is_dungeons_cam_active() {
         if host.camera_type() == CameraType::FirstPerson {
             host.set_camera_type(CameraType::ThirdPersonBack);
@@ -1148,7 +1286,7 @@ pub fn on_camera_pose(host: &dyn ClientHost, event: &mut CameraPoseEvent<'_>) {
         let Some(anchor_ent) = host.camera_entity() else {
             return;
         };
-        let Some(pos) = anchor_ent.position(host) else {
+        let Some(pos) = interpolated_player_pos(host, event.partial) else {
             return;
         };
         let cam_yaw = if DUNGEONS_CAM_ROTATE.load(Ordering::Relaxed) {
@@ -1158,8 +1296,9 @@ pub fn on_camera_pose(host: &dyn ClientHost, event: &mut CameraPoseEvent<'_>) {
         };
         let yaw_r = f64::from(cam_yaw).to_radians();
         let pitch_r = f64::from(DUNGEONS_PITCH_DEG).to_radians();
-        let horiz = DUNGEONS_CAM_DIST * pitch_r.cos();
-        let vert = DUNGEONS_CAM_DIST * pitch_r.sin();
+        let dist = dungeons_cam_dist();
+        let horiz = dist * pitch_r.cos();
+        let vert = dist * pitch_r.sin();
         let aim = [pos[0], pos[1] + 0.9, pos[2]];
         let cam = [
             aim[0] + yaw_r.sin() * horiz,
@@ -2176,23 +2315,48 @@ fn main_layout(sw: f32, sh: f32) -> Layout {
     }
 }
 
-fn tab_rects(l: &Layout) -> [(MainTab, [f32; 4]); 6] {
+fn tab_rects(l: &Layout) -> [(MainTab, [f32; 4]); 3] {
     let start_x = l.px + 68.0;
-    let avail = (l.pw - 98.0).max(200.0);
-    let gap = 3.0;
-    let tw = (avail - gap * 5.0) / 6.0;
-    let tabs = [
-        MainTab::Team,
-        MainTab::PcBox,
-        MainTab::Bestiary,
-        MainTab::Recipes,
-        MainTab::Guide,
-        MainTab::Settings,
-    ];
-    let mut out = [(MainTab::Team, [0.0; 4]); 6];
+    let avail = (l.pw - 98.0).max(180.0);
+    let gap = 5.0;
+    let tw = (avail - gap * 2.0) / 3.0;
+    let tabs = [MainTab::Team, MainTab::PcBox, MainTab::BeastInfo];
+    let mut out = [(MainTab::Team, [0.0; 4]); 3];
     for (i, t) in tabs.iter().enumerate() {
         out[i] = (*t, [start_x + (i as f32) * (tw + gap), l.py + 6.0, tw, 18.0]);
     }
+    out
+}
+
+fn compendium_tab_rects(l: &Layout) -> [(CompendiumTab, [f32; 4]); 3] {
+    let start_x = l.px + 68.0;
+    let avail = (l.pw - 98.0).max(180.0);
+    let gap = 5.0;
+    let tw = (avail - gap * 2.0) / 3.0;
+    let tabs = [CompendiumTab::Recipes, CompendiumTab::Guide, CompendiumTab::Bestiary];
+    let mut out = [(CompendiumTab::Recipes, [0.0; 4]); 3];
+    for (i, t) in tabs.iter().enumerate() {
+        out[i] = (*t, [start_x + (i as f32) * (tw + gap), l.py + 6.0, tw, 18.0]);
+    }
+    out
+}
+
+/// Trims text with an ellipsis so it NEVER overflows `max_w` pixels on any UI scale.
+fn fit_text(batch: &mut dyn DrawContext, text: &str, max_w: f32) -> String {
+    if max_w <= 8.0 || batch.text_width(text) <= max_w {
+        return text.to_owned();
+    }
+    let mut out = String::new();
+    for ch in text.chars() {
+        let mut cand = out.clone();
+        cand.push(ch);
+        cand.push('…');
+        if batch.text_width(&cand) > max_w {
+            break;
+        }
+        out.push(ch);
+    }
+    out.push('…');
     out
 }
 
@@ -2230,48 +2394,69 @@ pub fn render_screen_post(host: &dyn ClientHost, batch: &mut dyn DrawContext, mo
         render_world_map_screen(batch, sw, sh, mouse, &cs);
         return;
     }
-    if mode == ScreenMode::BeastSheet {
-        render_beast_sheet_screen(batch, sw, sh, mouse, &cs);
+
+    batch.fill_gradient([0.0, 0.0, sw, sh], 0xC604_0710, 0xDA0A_0F20);
+    let l = main_layout(sw, sh);
+    let by = l.py + 30.0;
+    let bh = l.ph - 36.0;
+    let close_r = [l.px + l.pw - 26.0, l.py + 6.0, 18.0, 18.0];
+
+    // Separate Menu [O]: Camera Cenital, Zoom & Interface Settings!
+    if mode == ScreenMode::SettingsMenu {
+        draw_round_box(batch, [l.px, l.py, l.pw, l.ph], 10.0, COL_SURFACE, Some(COL_GOLD));
+        draw_round_box(batch, [l.px + 8.0, l.py + 6.0, 74.0, 18.0], 5.5, COL_GOLD, Some(0xFFFF_F3B0));
+        batch.text("⚙ AJUSTES", [l.px + 13.0, l.py + 11.0], 0xFF0A_101F, true);
+        let hdr = fit_text(batch, "Cámara Cenital, Zoom e Interfaz  [O]", (l.pw - 120.0).max(80.0));
+        batch.text(&hdr, [l.px + 88.0, l.py + 11.0], COL_TEXT, true);
+        draw_round_btn(batch, close_r, "×", COL_CRIMSON, in_rect(mouse, close_r), true);
+        render_tab_settings(batch, &l, by, bh, mouse, &cs);
         return;
     }
 
-    batch.fill_gradient([0.0, 0.0, sw, sh], 0xC604_0710, 0xDA0A_0F20);
+    // Separate Menu [J]: Recipes, Guide & Bestiary Compendium!
+    if mode == ScreenMode::CompendiumMenu {
+        draw_round_box(batch, [l.px, l.py, l.pw, l.ph], 10.0, COL_SURFACE, Some(COL_ORANGE));
+        draw_round_box(batch, [l.px + 8.0, l.py + 6.0, 56.0, 18.0], 5.5, COL_ORANGE, Some(0xFFFF_D6A5));
+        batch.text("📖 GUÍA", [l.px + 14.0, l.py + 11.0], 0xFF0A_101F, true);
+        let crects = compendium_tab_rects(&l);
+        let clabels = [
+            ("RECETAS".to_owned(), COL_ORANGE),
+            ("GUÍA".to_owned(), COL_VIOLET),
+            (format!("BESTIARIO ({})", cs.caught.len()), COL_GOLD),
+        ];
+        for (i, (t, r)) in crects.iter().enumerate() {
+            draw_round_tab(batch, *r, &clabels[i].0, clabels[i].1, cs.compendium_tab == *t, in_rect(mouse, *r));
+        }
+        draw_round_btn(batch, close_r, "×", COL_CRIMSON, in_rect(mouse, close_r), true);
+        match cs.compendium_tab {
+            CompendiumTab::Recipes => render_tab_recipes(batch, &l, by, bh, mouse, &cs),
+            CompendiumTab::Guide => render_tab_guide(batch, &l, by, bh),
+            CompendiumTab::Bestiary => render_tab_bestiary(batch, &l, by, bh, mouse, &cs),
+        }
+        return;
+    }
 
-    let l = main_layout(sw, sh);
-    // Use themed panel drawing so all 4 UI skins visually transform the entire Main Menu!
+    // Main Menu [R]: ONLY Team, PC Box & PokeBeast Info/Saddle!
     draw_round_box(batch, [l.px, l.py, l.pw, l.ph], 10.0, COL_SURFACE, Some(COL_CYAN));
-
-    // Sleek Rounded Top Brand Pill (zero stray corner triangles!)
     draw_round_box(batch, [l.px + 8.0, l.py + 6.0, 56.0, 18.0], 5.5, COL_CRIMSON, Some(0xFFFF_8FA0));
     batch.text("POKEBEAST", [l.px + 11.0, l.py + 11.0], 0xFFFF_FFFF, true);
 
     let trects = tab_rects(&l);
-    let compact = l.pw < 450.0;
     let tab_labels = [
-        (if compact { format!("EQ {}", cs.party.len()) } else { format!("EQUIPO ({})", cs.party.len()) }, COL_EMERALD),
-        (if compact { format!("PC {}", cs.pc.len()) } else { format!("CAJA PC ({})", cs.pc.len()) }, COL_CYAN),
-        (if compact { format!("DEX {}", cs.caught.len()) } else { format!("BESTIARIO {}", cs.caught.len()) }, COL_GOLD),
-        ("RECETAS".to_owned(), COL_ORANGE),
-        ("GUÍA".to_owned(), COL_VIOLET),
-        ("⚙ TEMA".to_owned(), COL_CYAN),
+        (format!("EQUIPO ({})", cs.party.len()), COL_EMERALD),
+        (format!("CAJA PC ({})", cs.pc.len()), COL_CYAN),
+        ("✦ POKEBEAST".to_owned(), COL_GOLD),
     ];
     for (i, (t, r)) in trects.iter().enumerate() {
         draw_round_tab(batch, *r, &tab_labels[i].0, tab_labels[i].1, cs.tab == *t, in_rect(mouse, *r));
     }
 
-    let close_r = [l.px + l.pw - 26.0, l.py + 6.0, 18.0, 18.0];
     draw_round_btn(batch, close_r, "×", COL_CRIMSON, in_rect(mouse, close_r), true);
-
-    let by = l.py + 30.0;
-    let bh = l.ph - 36.0;
 
     match cs.tab {
         MainTab::Team => render_tab_team(batch, &l, by, bh, mouse, &cs),
         MainTab::PcBox => render_tab_pc(batch, &l, by, bh, mouse, &cs),
-        MainTab::Bestiary => render_tab_bestiary(batch, &l, by, bh, mouse, &cs),
-        MainTab::Recipes => render_tab_recipes(batch, &l, by, bh, mouse, &cs),
-        MainTab::Guide => render_tab_guide(batch, &l, by, bh),
-        MainTab::Settings => render_tab_settings(batch, &l, by, bh, mouse, &cs),
+        MainTab::BeastInfo => render_tab_beast_info(batch, &l, by, bh, mouse, &cs),
     }
 }
 
@@ -2433,10 +2618,10 @@ fn render_tab_team(
         draw_round_btn(
             batch,
             b_mnt,
-            if b.saddled { "🐎 Montar [M]" } else { "🐴 Poner Silla" },
-            if b.saddled { COL_CYAN } else { COL_GOLD },
+            if b.saddled { "✦ Ficha (Silla ✓)" } else { "🐴 Ficha / Silla" },
+            if b.saddled { COL_EMERALD } else { COL_GOLD },
             in_rect(mouse, b_mnt),
-            !b.is_fainted(),
+            true,
         );
 
         let b_atk = [rx + 7.0, r2, ow, rh];
@@ -2467,7 +2652,7 @@ fn render_tab_team(
             draw_round_btn(
                 batch,
                 b_sheet,
-                if b.saddled { "🐴 Ficha y Montura (Silla ✓)" } else { "🐴 Abrir Interfaz / Equipar Silla" },
+                "✦ Ver Características y Silla",
                 COL_GOLD,
                 in_rect(mouse, b_sheet),
                 true,
@@ -2475,8 +2660,8 @@ fn render_tab_team(
         }
     } else {
         batch.text("¡Lanza una Esfera a un animal o monstruo!", [rx + 14.0, by + 66.0], COL_CYAN, true);
-        batch.text("Mira la pestaña RECETAS: las Esferas y la", [rx + 14.0, by + 82.0], COL_MUTED, false);
-        batch.text("Ropa de Entrenador ahora son muy fáciles.", [rx + 14.0, by + 94.0], COL_MUTED, false);
+        batch.text("Pulsa [J] para abrir Recetas y Guía.", [rx + 14.0, by + 82.0], COL_MUTED, false);
+        batch.text("Pulsa [O] para Cámara Cenital y Temas.", [rx + 14.0, by + 94.0], COL_MUTED, false);
     }
 }
 
@@ -3130,26 +3315,18 @@ fn compute_hover_id(mode: ScreenMode, sw: f32, sh: f32, mouse: [f32; 2], cs: &Cl
     if in_rect(mouse, [l.px + l.pw - 26.0, l.py + 6.0, 18.0, 18.0]) {
         return 1;
     }
-    for (i, (_, r)) in tab_rects(&l).iter().enumerate() {
-        if in_rect(mouse, *r) {
-            return 10 + i as u32;
-        }
-    }
     let by = l.py + 30.0;
     let bh = l.ph - 36.0;
-    match cs.tab {
-        MainTab::Team => {
-            let left_w = (l.pw * 0.43).clamp(164.0, 214.0);
-            let card_w = (left_w - 6.0) * 0.5;
-            let card_h = ((bh - 10.0) / 3.0).floor().max(54.0);
-            for slot in 0..MAX_PARTY {
-                let r = [l.px + 10.0 + ((slot % 2) as f32) * (card_w + 6.0), by + 2.0 + ((slot / 2) as f32) * (card_h + 4.0), card_w, card_h];
-                if in_rect(mouse, r) && slot < cs.party.len() {
-                    return 100 + slot as u32;
-                }
+    if mode == ScreenMode::SettingsMenu {
+        return 0;
+    }
+    if mode == ScreenMode::CompendiumMenu {
+        for (i, (_, r)) in compendium_tab_rects(&l).iter().enumerate() {
+            if in_rect(mouse, *r) {
+                return 20 + i as u32;
             }
         }
-        MainTab::Recipes => {
+        if cs.compendium_tab == CompendiumTab::Recipes {
             let left_w = (l.pw * 0.44).clamp(162.0, 212.0);
             let row_h = ((bh - 24.0) / 10.0).floor().clamp(15.0, 23.0);
             for i in 0..10 {
@@ -3159,7 +3336,23 @@ fn compute_hover_id(mode: ScreenMode, sw: f32, sh: f32, mouse: [f32; 2], cs: &Cl
                 }
             }
         }
-        _ => {}
+        return 0;
+    }
+    for (i, (_, r)) in tab_rects(&l).iter().enumerate() {
+        if in_rect(mouse, *r) {
+            return 10 + i as u32;
+        }
+    }
+    if cs.tab == MainTab::Team {
+        let left_w = (l.pw * 0.43).clamp(164.0, 214.0);
+        let card_w = (left_w - 6.0) * 0.5;
+        let card_h = ((bh - 10.0) / 3.0).floor().max(54.0);
+        for slot in 0..MAX_PARTY {
+            let r = [l.px + 10.0 + ((slot % 2) as f32) * (card_w + 6.0), by + 2.0 + ((slot / 2) as f32) * (card_h + 4.0), card_w, card_h];
+            if in_rect(mouse, r) && slot < cs.party.len() {
+                return 100 + slot as u32;
+            }
+        }
     }
     0
 }
@@ -3174,9 +3367,6 @@ pub fn on_screen_mouse_pressed(mouse: [f32; 2], button: i32) -> bool {
 
     if cs.screen_mode == ScreenMode::WorldMap {
         return handle_world_map_click(&mut cs, sw, sh, mouse, button);
-    }
-    if cs.screen_mode == ScreenMode::BeastSheet {
-        return handle_beast_sheet_click(&mut cs, sw, sh, mouse, button);
     }
     if button != 0 {
         return false;
@@ -3246,12 +3436,72 @@ pub fn on_screen_mouse_pressed(mouse: [f32; 2], button: i32) -> bool {
     }
 
     let l = main_layout(sw, sh);
-
     let close_r = [l.px + l.pw - 26.0, l.py + 6.0, 18.0, 18.0];
     if in_rect(mouse, close_r) {
         cs.editing_name = false;
         cs.queue_sound("poke_beasts:ui.close", 0.50, 1.0);
         cs.close_screen_queued = true;
+        return true;
+    }
+    let by = l.py + 30.0;
+    let bh = l.ph - 36.0;
+
+    if cs.screen_mode == ScreenMode::SettingsMenu {
+        handle_settings_click(&mut cs, &l, by, bh, mouse);
+        return true;
+    }
+
+    if cs.screen_mode == ScreenMode::CompendiumMenu {
+        for (t, tr) in compendium_tab_rects(&l) {
+            if in_rect(mouse, tr) {
+                if cs.compendium_tab != t {
+                    cs.compendium_tab = t;
+                    cs.queue_sound("poke_beasts:ui.tab", 0.55, 1.0);
+                }
+                return true;
+            }
+        }
+        match cs.compendium_tab {
+            CompendiumTab::Bestiary => {
+                let total_pages = SPECIES.len().div_ceil(12);
+                let py = by + bh - 18.0;
+                let prev_r = [l.px + 12.0, py, 78.0, 16.5];
+                let next_r = [l.px + l.pw - 90.0, py, 78.0, 16.5];
+                if in_rect(mouse, prev_r) && cs.bestiary_page > 0 {
+                    cs.bestiary_page -= 1;
+                    cs.queue_sound("poke_beasts:ui.tab", 0.50, 0.95);
+                } else if in_rect(mouse, next_r) && cs.bestiary_page + 1 < total_pages {
+                    cs.bestiary_page += 1;
+                    cs.queue_sound("poke_beasts:ui.tab", 0.50, 1.05);
+                }
+            }
+            CompendiumTab::Recipes => {
+                let left_w = (l.pw * 0.44).clamp(162.0, 212.0);
+                let row_h = ((bh - 24.0) / 10.0).floor().clamp(15.0, 23.0);
+                let start = cs.recipe_page.min(1) * 10;
+                for i in 0..10 {
+                    let r = [l.px + 10.0, by + 2.0 + (i as f32) * (row_h + 1.0), left_w, row_h];
+                    if in_rect(mouse, r) && start + i < RECIPES.len() {
+                        cs.recipe_idx = start + i;
+                        cs.queue_sound("poke_beasts:ui.click", 0.50, 1.05);
+                        return true;
+                    }
+                }
+                let py = by + bh - 17.5;
+                let p1 = [l.px + 10.0, py, (left_w - 4.0) * 0.5, 16.0];
+                let p2 = [l.px + 14.0 + (left_w - 4.0) * 0.5, py, (left_w - 4.0) * 0.5, 16.0];
+                if in_rect(mouse, p1) {
+                    cs.recipe_page = 0;
+                    cs.recipe_idx = 0;
+                    cs.queue_sound("poke_beasts:ui.tab", 0.50, 0.95);
+                } else if in_rect(mouse, p2) {
+                    cs.recipe_page = 1;
+                    cs.recipe_idx = 10;
+                    cs.queue_sound("poke_beasts:ui.tab", 0.50, 1.05);
+                }
+            }
+            CompendiumTab::Guide => {}
+        }
         return true;
     }
 
@@ -3265,9 +3515,6 @@ pub fn on_screen_mouse_pressed(mouse: [f32; 2], button: i32) -> bool {
             return true;
         }
     }
-
-    let by = l.py + 30.0;
-    let bh = l.ph - 36.0;
 
     match cs.tab {
         MainTab::Team => {
@@ -3336,15 +3583,8 @@ pub fn on_screen_mouse_pressed(mouse: [f32; 2], button: i32) -> bool {
                 return true;
             }
             if in_rect(mouse, b_mnt) {
-                if cs.party.get(cs.selected_slot).is_some_and(|b| b.saddled) {
-                    cs.queued_c2s.push(vec![OP_TOGGLE_MOUNT, sel_u8]);
-                    cs.queue_sound("poke_beasts:fx.smash_deploy", 0.60, 1.1);
-                    cs.close_screen_queued = true;
-                } else {
-                    cs.beast_sheet_slot = cs.selected_slot;
-                    cs.screen_mode = ScreenMode::BeastSheet;
-                    cs.queue_sound("poke_beasts:ui.open", 0.55, 1.08);
-                }
+                cs.tab = MainTab::BeastInfo;
+                cs.queue_sound("poke_beasts:ui.tab", 0.55, 1.08);
                 return true;
             }
             let b_atk = [rx + 7.0, r2, ow, rh];
@@ -3415,9 +3655,8 @@ pub fn on_screen_mouse_pressed(mouse: [f32; 2], button: i32) -> bool {
             } else {
                 let b_sheet = [rx + 7.0, r4, rw - 14.0, rh];
                 if in_rect(mouse, b_sheet) {
-                    cs.beast_sheet_slot = cs.selected_slot;
-                    cs.screen_mode = ScreenMode::BeastSheet;
-                    cs.queue_sound("poke_beasts:ui.open", 0.55, 1.08);
+                    cs.tab = MainTab::BeastInfo;
+                    cs.queue_sound("poke_beasts:ui.tab", 0.55, 1.08);
                     return true;
                 }
             }
@@ -3450,53 +3689,8 @@ pub fn on_screen_mouse_pressed(mouse: [f32; 2], button: i32) -> bool {
                 return true;
             }
         }
-        MainTab::Bestiary => {
-            let total_pages = SPECIES.len().div_ceil(12);
-            let py = by + bh - 18.0;
-            let prev_r = [l.px + 12.0, py, 78.0, 16.5];
-            let next_r = [l.px + l.pw - 90.0, py, 78.0, 16.5];
-            if in_rect(mouse, prev_r) && cs.bestiary_page > 0 {
-                cs.bestiary_page -= 1;
-                cs.queue_sound("poke_beasts:ui.tab", 0.50, 0.95);
-                return true;
-            }
-            if in_rect(mouse, next_r) && cs.bestiary_page + 1 < total_pages {
-                cs.bestiary_page += 1;
-                cs.queue_sound("poke_beasts:ui.tab", 0.50, 1.05);
-                return true;
-            }
-        }
-        MainTab::Recipes => {
-            let left_w = (l.pw * 0.44).clamp(162.0, 212.0);
-            let row_h = ((bh - 24.0) / 10.0).floor().clamp(15.0, 23.0);
-            let start = cs.recipe_page.min(1) * 10;
-            for i in 0..10 {
-                let r = [l.px + 10.0, by + 2.0 + (i as f32) * (row_h + 1.0), left_w, row_h];
-                if in_rect(mouse, r) && start + i < RECIPES.len() {
-                    cs.recipe_idx = start + i;
-                    cs.queue_sound("poke_beasts:ui.click", 0.50, 1.05);
-                    return true;
-                }
-            }
-            let py = by + bh - 17.5;
-            let p1 = [l.px + 10.0, py, (left_w - 4.0) * 0.5, 16.0];
-            let p2 = [l.px + 14.0 + (left_w - 4.0) * 0.5, py, (left_w - 4.0) * 0.5, 16.0];
-            if in_rect(mouse, p1) {
-                cs.recipe_page = 0;
-                cs.recipe_idx = 0;
-                cs.queue_sound("poke_beasts:ui.tab", 0.50, 0.95);
-                return true;
-            }
-            if in_rect(mouse, p2) {
-                cs.recipe_page = 1;
-                cs.recipe_idx = 10;
-                cs.queue_sound("poke_beasts:ui.tab", 0.50, 1.05);
-                return true;
-            }
-        }
-        MainTab::Guide => {}
-        MainTab::Settings => {
-            handle_settings_click(&mut cs, &l, by, bh, mouse);
+        MainTab::BeastInfo => {
+            handle_beast_info_click(&mut cs, &l, by, bh, mouse);
         }
     }
     true
@@ -3554,6 +3748,16 @@ pub fn on_screen_key_pressed(key: &str) -> bool {
         cs.close_screen_queued = true;
         return true;
     }
+    if cs.screen_mode == ScreenMode::SettingsMenu && key == "key.keyboard.o" {
+        cs.queue_sound("poke_beasts:ui.close", 0.45, 1.0);
+        cs.close_screen_queued = true;
+        return true;
+    }
+    if cs.screen_mode == ScreenMode::CompendiumMenu && key == "key.keyboard.j" {
+        cs.queue_sound("poke_beasts:ui.close", 0.45, 1.0);
+        cs.close_screen_queued = true;
+        return true;
+    }
     if cs.screen_mode == ScreenMode::Main && key == "key.keyboard.r" {
         cs.queue_sound("poke_beasts:ui.close", 0.50, 1.0);
         cs.close_screen_queued = true;
@@ -3594,6 +3798,7 @@ struct ClientStateRender {
     nearby_bars: Vec<NearbyBarInfo>,
     selected_slot: usize,
     tab: MainTab,
+    compendium_tab: CompendiumTab,
     pc_page: usize,
     bestiary_page: usize,
     recipe_idx: usize,
@@ -3622,6 +3827,7 @@ struct ClientStateRender {
     dungeons_cam: bool,
     dungeons_rotate: bool,
     dungeons_cutaway: bool,
+    dungeons_zoom: u8,
 }
 
 impl ClientState {
@@ -3640,6 +3846,7 @@ impl ClientState {
             nearby_bars: self.nearby_bars.clone(),
             selected_slot: self.selected_slot,
             tab: self.tab,
+            compendium_tab: self.compendium_tab,
             pc_page: self.pc_page,
             bestiary_page: self.bestiary_page,
             recipe_idx: self.recipe_idx,
@@ -3668,6 +3875,7 @@ impl ClientState {
             dungeons_cam: self.dungeons_cam,
             dungeons_rotate: self.dungeons_rotate,
             dungeons_cutaway: self.dungeons_cutaway,
+            dungeons_zoom: self.dungeons_zoom,
         }
     }
 }
@@ -3863,6 +4071,7 @@ fn load_client_prefs(host: &dyn ClientHost) {
     let mut dungeons_cam = false;
     let mut dungeons_rotate = false;
     let mut dungeons_cutaway = true;
+    let mut dungeons_zoom = 1u8;
     let mut markers = Vec::new();
     if let Ok(p) = ConfigPath::new("poke_beasts_ui_prefs.txt")
         && let Ok(bytes) = host.data_files().read(&p)
@@ -3878,6 +4087,8 @@ fn load_client_prefs(host: &dyn ClientHost) {
                 dungeons_rotate = v.trim() == "1";
             } else if let Some(v) = line.strip_prefix("dungeons_cutaway=") {
                 dungeons_cutaway = v.trim() != "0";
+            } else if let Some(v) = line.strip_prefix("dungeons_zoom=") {
+                dungeons_zoom = v.trim().parse::<u8>().unwrap_or(1).min(2);
             } else if let Some(rest) = line.strip_prefix("marker=") {
                 let parts: Vec<&str> = rest.split('|').collect();
                 if parts.len() >= 5
@@ -3904,12 +4115,14 @@ fn load_client_prefs(host: &dyn ClientHost) {
     DUNGEONS_CAM_ENABLED.store(dungeons_cam, Ordering::Relaxed);
     DUNGEONS_CAM_ROTATE.store(dungeons_rotate, Ordering::Relaxed);
     DUNGEONS_CUTAWAY_ENABLED.store(dungeons_cutaway, Ordering::Relaxed);
+    DUNGEONS_CAM_ZOOM.store(dungeons_zoom, Ordering::Relaxed);
     let mut cs = state().lock().unwrap();
     cs.ui_skin = skin;
     cs.ui_scale_pct = scale_pct;
     cs.dungeons_cam = dungeons_cam;
     cs.dungeons_rotate = dungeons_rotate;
     cs.dungeons_cutaway = dungeons_cutaway;
+    cs.dungeons_zoom = dungeons_zoom;
     cs.markers = markers;
 }
 
@@ -3920,11 +4133,12 @@ fn save_client_prefs(
     dungeons_cam: bool,
     dungeons_rotate: bool,
     dungeons_cutaway: bool,
+    dungeons_zoom: u8,
     markers: &[MapMarker],
 ) {
     if let Ok(p) = ConfigPath::new("poke_beasts_ui_prefs.txt") {
         let mut out = format!(
-            "skin={skin}\nscale={scale_pct}\ndungeons_cam={}\ndungeons_rotate={}\ndungeons_cutaway={}\n",
+            "skin={skin}\nscale={scale_pct}\ndungeons_cam={}\ndungeons_rotate={}\ndungeons_cutaway={}\ndungeons_zoom={dungeons_zoom}\n",
             u8::from(dungeons_cam),
             u8::from(dungeons_rotate),
             u8::from(dungeons_cutaway),
@@ -3952,86 +4166,148 @@ fn render_tab_settings(
     let px = l.px + 10.0;
     let pw = l.pw - 20.0;
 
-    batch.text("✦ ESTILO / SKIN DE INTERFAZ (4 diseños distintos + packs HUD Vanilla)", [px, by + 4.0], COL_GOLD, true);
+    // 1) Minecraft Dungeons Isometric Top-Down Camera & Zoom
+    let cam_hdr = fit_text(
+        batch,
+        "✦ CÁMARA CENITAL DUNGEONS [K] · Techos/Pisos requieren shader PokeSky Lite",
+        pw,
+    );
+    batch.text(&cam_hdr, [px, by + 2.0], COL_GOLD, true);
 
+    let cw3 = (pw - 12.0) / 3.0;
+    let r_cam = [px, by + 13.0, cw3, 19.0];
+    let r_rot = [px + cw3 + 6.0, by + 13.0, cw3, 19.0];
+    let r_cut = [px + (cw3 + 6.0) * 2.0, by + 13.0, cw3, 19.0];
+    draw_round_btn(
+        batch,
+        r_cam,
+        if cs.dungeons_cam { "Cenital: ON" } else { "Cenital: OFF" },
+        if cs.dungeons_cam { COL_EMERALD } else { COL_CYAN },
+        cs.dungeons_cam || in_rect(mouse, r_cam),
+        true,
+    );
+    draw_round_btn(
+        batch,
+        r_rot,
+        if cs.dungeons_rotate { "Rotación H: LIBRE" } else { "Rotación H: FIJA" },
+        if cs.dungeons_rotate { COL_GOLD } else { COL_VIOLET },
+        in_rect(mouse, r_rot),
+        true,
+    );
+    draw_round_btn(
+        batch,
+        r_cut,
+        if cs.dungeons_cutaway { "Corte Pisos: ON" } else { "Corte Pisos: OFF" },
+        if cs.dungeons_cutaway { COL_EMERALD } else { COL_MUTED },
+        cs.dungeons_cutaway || in_rect(mouse, r_cut),
+        true,
+    );
+
+    // Zoom row for Top-Down Camera
+    let zy = by + 37.0;
+    batch.text("Zoom Cenital:", [px, zy + 4.5], COL_CYAN, true);
+    let zx = px + 76.0;
+    let zw = (pw - 76.0 - 12.0) / 3.0;
+    for (zi, lbl) in ["Cerca (9.5m)", "Normal (13.5m)", "Lejos (18m)"].iter().enumerate() {
+        let zr = [zx + (zi as f32) * (zw + 6.0), zy, zw, 18.0];
+        let sel = cs.dungeons_zoom as usize == zi;
+        draw_round_btn(batch, zr, lbl, if sel { COL_GOLD } else { COL_CYAN }, sel || in_rect(mouse, zr), true);
+    }
+
+    // 2) UI Skin Selector (4 Distinct Skins)
+    let skin_y = zy + 24.0;
+    batch.text("✦ ESTILO / SKIN DE INTERFAZ (4 diseños + packs HUD Vanilla)", [px, skin_y], COL_GOLD, true);
     let card_w = (pw - 18.0) * 0.25;
-    let card_h = 58.0;
+    let card_h = 50.0;
     for (idx, &(name, desc, pack, accent)) in UI_SKINS.iter().enumerate() {
-        let r = [px + (idx as f32) * (card_w + 6.0), by + 17.0, card_w, card_h];
+        let r = [px + (idx as f32) * (card_w + 6.0), skin_y + 11.0, card_w, card_h];
         let sel = cs.ui_skin as usize == idx;
         let hov = in_rect(mouse, r);
         draw_round_card(batch, r, sel, hov, accent);
-        draw_capsule_shape(batch, [r[0] + 6.0, r[1] + 6.0, card_w - 12.0, 5.0], accent);
-        batch.text(name, [r[0] + 7.0, r[1] + 15.0], if sel { COL_GOLD } else { COL_TEXT }, true);
-        batch.text(trunc(desc, 17), [r[0] + 7.0, r[1] + 27.0], COL_MUTED, false);
-        batch.text(trunc(pack, 18), [r[0] + 7.0, r[1] + 38.0], accent, false);
+        draw_capsule_shape(batch, [r[0] + 6.0, r[1] + 5.0, card_w - 12.0, 4.0], accent);
+        let n_fit = fit_text(batch, name, card_w - 12.0);
+        let d_fit = fit_text(batch, desc, card_w - 12.0);
+        let p_fit = fit_text(batch, pack, card_w - 12.0);
+        batch.text(&n_fit, [r[0] + 6.0, r[1] + 12.0], if sel { COL_GOLD } else { COL_TEXT }, true);
+        batch.text(&d_fit, [r[0] + 6.0, r[1] + 22.0], COL_MUTED, false);
+        batch.text(&p_fit, [r[0] + 6.0, r[1] + 32.0], accent, false);
         if sel {
-            batch.text("✓ ACTIVO", [r[0] + 7.0, r[1] + 47.0], COL_EMERALD, true);
+            batch.text("✓ ACTIVO", [r[0] + 6.0, r[1] + 40.5], COL_EMERALD, true);
         }
     }
 
-    // UI Size / Scale Selector
-    let sy = by + 81.0;
+    // 3) UI Size / Scale Selector
+    let sy = skin_y + 66.0;
     batch.text(&format!("✦ TAMAÑO DE INTERFACES: {}%", cs.ui_scale_pct), [px, sy], COL_CYAN, true);
     let bw = (pw - 24.0) / 5.0;
     for (idx, &pct) in UI_SCALE_PRESETS.iter().enumerate() {
-        let r = [px + (idx as f32) * (bw + 6.0), sy + 12.0, bw, 19.0];
+        let r = [px + (idx as f32) * (bw + 6.0), sy + 11.0, bw, 18.0];
         let sel = cs.ui_scale_pct == pct;
         let hov = in_rect(mouse, r);
         draw_round_btn(batch, r, &format!("{pct}%"), if sel { COL_GOLD } else { COL_CYAN }, sel || hov, true);
     }
 
-    // Minecraft Dungeons Isometric Top-Down Camera Controls
-    let dy = sy + 37.0;
-    batch.text("✦ CÁMARA CENITAL ESTILO MINECRAFT DUNGEONS [K] (requiere PokeSky Lite para abrir techos)", [px, dy], COL_GOLD, true);
-    let cw3 = (pw - 12.0) / 3.0;
-    let cam_btn = [px, dy + 12.0, cw3, 20.0];
-    let rot_btn = [px + cw3 + 6.0, dy + 12.0, cw3, 20.0];
-    let cut_btn = [px + (cw3 + 6.0) * 2.0, dy + 12.0, cw3, 20.0];
-    draw_round_btn(
-        batch,
-        cam_btn,
-        if cs.dungeons_cam { "Cenital: ON" } else { "Cenital: OFF" },
-        if cs.dungeons_cam { COL_EMERALD } else { COL_CYAN },
-        cs.dungeons_cam || in_rect(mouse, cam_btn),
-        true,
-    );
-    draw_round_btn(
-        batch,
-        rot_btn,
-        if cs.dungeons_rotate { "Rotación H: LIBRE" } else { "Rotación H: FIJA" },
-        if cs.dungeons_rotate { COL_GOLD } else { COL_VIOLET },
-        in_rect(mouse, rot_btn),
-        true,
-    );
-    draw_round_btn(
-        batch,
-        cut_btn,
-        if cs.dungeons_cutaway { "Abrir Techos: ON" } else { "Abrir Techos: OFF" },
-        if cs.dungeons_cutaway { COL_EMERALD } else { COL_MUTED },
-        cs.dungeons_cutaway || in_rect(mouse, cut_btn),
-        true,
-    );
-
-    // Global World Map Shortcut + Vanilla Resource Pack Info
-    let my = dy + 38.0;
-    let map_btn = [px, my, pw * 0.48, 24.0];
+    // 4) Global World Map Shortcut + Vanilla Resource Pack Info
+    let my = sy + 34.0;
+    let rem = (bh - (my - by) - 4.0).max(20.0);
+    let map_btn = [px, my, pw * 0.48, rem.min(24.0)];
     draw_round_btn(batch, map_btn, "🗺 ABRIR MAPA GLOBAL [N]", COL_EMERALD, in_rect(mouse, map_btn), true);
 
-    let info_r = [px + pw * 0.50, my, pw * 0.50, (bh - (my - by) - 4.0).max(28.0)];
+    let info_r = [px + pw * 0.50, my, pw * 0.50, rem.min(24.0)];
     draw_round_box(batch, info_r, 6.0, COL_CARD, Some(COL_BORDER));
     let pack_name = UI_SKINS[usize::from(cs.ui_skin.min(3))].2;
-    batch.text("HUD Vanilla a juego:", [info_r[0] + 8.0, info_r[1] + 4.0], COL_GOLD, true);
-    batch.text(pack_name, [info_r[0] + 8.0, info_r[1] + 15.0], COL_CYAN, true);
+    let info_txt = fit_text(batch, &format!("HUD Vanilla: {pack_name}"), info_r[2] - 12.0);
+    batch.text(&info_txt, [info_r[0] + 6.0, info_r[1] + (info_r[3] - 8.0) * 0.5], COL_CYAN, true);
 }
 
-fn handle_settings_click(cs: &mut ClientState, l: &Layout, by: f32, _bh: f32, mouse: [f32; 2]) {
+fn handle_settings_click(cs: &mut ClientState, l: &Layout, by: f32, bh: f32, mouse: [f32; 2]) {
     let px = l.px + 10.0;
     let pw = l.pw - 20.0;
+    let cw3 = (pw - 12.0) / 3.0;
+    let r_cam = [px, by + 13.0, cw3, 19.0];
+    let r_rot = [px + cw3 + 6.0, by + 13.0, cw3, 19.0];
+    let r_cut = [px + (cw3 + 6.0) * 2.0, by + 13.0, cw3, 19.0];
+    if in_rect(mouse, r_cam) {
+        cs.dungeons_cam = !cs.dungeons_cam;
+        DUNGEONS_CAM_ENABLED.store(cs.dungeons_cam, Ordering::Relaxed);
+        cs.prefs_dirty = true;
+        cs.queue_sound("poke_beasts:ui.click", 0.65, if cs.dungeons_cam { 1.15 } else { 0.90 });
+        return;
+    }
+    if in_rect(mouse, r_rot) {
+        cs.dungeons_rotate = !cs.dungeons_rotate;
+        DUNGEONS_CAM_ROTATE.store(cs.dungeons_rotate, Ordering::Relaxed);
+        cs.prefs_dirty = true;
+        cs.queue_sound("poke_beasts:ui.click", 0.60, 1.05);
+        return;
+    }
+    if in_rect(mouse, r_cut) {
+        cs.dungeons_cutaway = !cs.dungeons_cutaway;
+        DUNGEONS_CUTAWAY_ENABLED.store(cs.dungeons_cutaway, Ordering::Relaxed);
+        cs.prefs_dirty = true;
+        cs.queue_sound("poke_beasts:ui.click", 0.60, 1.05);
+        return;
+    }
+
+    let zy = by + 37.0;
+    let zx = px + 76.0;
+    let zw = (pw - 76.0 - 12.0) / 3.0;
+    for zi in 0..3u8 {
+        let zr = [zx + f32::from(zi) * (zw + 6.0), zy, zw, 18.0];
+        if in_rect(mouse, zr) {
+            cs.dungeons_zoom = zi;
+            DUNGEONS_CAM_ZOOM.store(zi, Ordering::Relaxed);
+            cs.prefs_dirty = true;
+            cs.queue_sound("poke_beasts:ui.click", 0.60, 1.08);
+            return;
+        }
+    }
+
+    let skin_y = zy + 24.0;
     let card_w = (pw - 18.0) * 0.25;
-    let card_h = 58.0;
+    let card_h = 50.0;
     for idx in 0..UI_SKINS.len() {
-        let r = [px + (idx as f32) * (card_w + 6.0), by + 17.0, card_w, card_h];
+        let r = [px + (idx as f32) * (card_w + 6.0), skin_y + 11.0, card_w, card_h];
         if in_rect(mouse, r) {
             cs.ui_skin = idx as u8;
             ACTIVE_SKIN.store(cs.ui_skin, Ordering::Relaxed);
@@ -4041,10 +4317,10 @@ fn handle_settings_click(cs: &mut ClientState, l: &Layout, by: f32, _bh: f32, mo
         }
     }
 
-    let sy = by + 81.0;
+    let sy = skin_y + 66.0;
     let bw = (pw - 24.0) / 5.0;
     for (idx, &pct) in UI_SCALE_PRESETS.iter().enumerate() {
-        let r = [px + (idx as f32) * (bw + 6.0), sy + 12.0, bw, 19.0];
+        let r = [px + (idx as f32) * (bw + 6.0), sy + 11.0, bw, 18.0];
         if in_rect(mouse, r) {
             cs.ui_scale_pct = pct;
             ACTIVE_SCALE_PCT.store(pct, Ordering::Relaxed);
@@ -4054,35 +4330,9 @@ fn handle_settings_click(cs: &mut ClientState, l: &Layout, by: f32, _bh: f32, mo
         }
     }
 
-    let dy = sy + 37.0;
-    let cw3 = (pw - 12.0) / 3.0;
-    let cam_btn = [px, dy + 12.0, cw3, 20.0];
-    let rot_btn = [px + cw3 + 6.0, dy + 12.0, cw3, 20.0];
-    let cut_btn = [px + (cw3 + 6.0) * 2.0, dy + 12.0, cw3, 20.0];
-    if in_rect(mouse, cam_btn) {
-        cs.dungeons_cam = !cs.dungeons_cam;
-        DUNGEONS_CAM_ENABLED.store(cs.dungeons_cam, Ordering::Relaxed);
-        cs.prefs_dirty = true;
-        cs.queue_sound("poke_beasts:ui.click", 0.65, if cs.dungeons_cam { 1.15 } else { 0.90 });
-        return;
-    }
-    if in_rect(mouse, rot_btn) {
-        cs.dungeons_rotate = !cs.dungeons_rotate;
-        DUNGEONS_CAM_ROTATE.store(cs.dungeons_rotate, Ordering::Relaxed);
-        cs.prefs_dirty = true;
-        cs.queue_sound("poke_beasts:ui.click", 0.60, 1.05);
-        return;
-    }
-    if in_rect(mouse, cut_btn) {
-        cs.dungeons_cutaway = !cs.dungeons_cutaway;
-        DUNGEONS_CUTAWAY_ENABLED.store(cs.dungeons_cutaway, Ordering::Relaxed);
-        cs.prefs_dirty = true;
-        cs.queue_sound("poke_beasts:ui.click", 0.60, 1.05);
-        return;
-    }
-
-    let my = dy + 38.0;
-    let map_btn = [px, my, pw * 0.48, 24.0];
+    let my = sy + 34.0;
+    let rem = (bh - (my - by) - 4.0).max(20.0);
+    let map_btn = [px, my, pw * 0.48, rem.min(24.0)];
     if in_rect(mouse, map_btn) {
         cs.open_map_queued = true;
         cs.queue_sound("poke_beasts:ui.open", 0.60, 1.05);
@@ -4385,55 +4635,54 @@ fn handle_world_map_click(cs: &mut ClientState, sw: f32, sh: f32, mouse: [f32; 2
 }
 
 // =========================================================================
-// v3.4.1: Dedicated PokeBeast Interface (Saddle Equipment Slot + Full Sheet)
+// v3.6.0: PokeBeast Tab inside [R] (Saddle Slot + Overflow-Proof Info, NO Mount Button)
 // =========================================================================
 
-fn beast_sheet_rect(sw: f32, sh: f32) -> [f32; 4] {
-    let sc = ui_scale();
-    let pw = ((428.0 * sc).min(sw - 14.0)).clamp(340.0, sw - 14.0);
-    let ph = ((236.0 * sc).min(sh - 14.0)).clamp(194.0, sh - 14.0);
-    [(sw - pw) * 0.5, (sh - ph) * 0.5, pw, ph]
-}
-
-fn render_beast_sheet_screen(
+fn render_tab_beast_info(
     batch: &mut dyn DrawContext,
-    sw: f32,
-    sh: f32,
+    l: &Layout,
+    by: f32,
+    bh: f32,
     mouse: [f32; 2],
     cs: &ClientStateRender,
 ) {
-    batch.fill_gradient([0.0, 0.0, sw, sh], 0xBE04_0710, 0xD80A_1020);
-    let p = beast_sheet_rect(sw, sh);
-    let slot = cs.beast_sheet_slot.min(cs.party.len().saturating_sub(1));
-    let Some(b) = cs.party.get(slot) else {
-        draw_round_box(batch, p, 10.0, COL_SURFACE, Some(COL_CYAN));
-        batch.text("Sin PokeBeast seleccionado", [p[0] + 18.0, p[1] + 24.0], COL_TEXT, true);
-        return;
-    };
+    let px = l.px + 10.0;
+    let pw = l.pw - 20.0;
 
+    if cs.party.is_empty() {
+        draw_round_box(batch, [px, by + 4.0, pw, bh - 8.0], 8.0, COL_CARD, Some(COL_BORDER));
+        batch.text("No tienes PokeBeasts en tu Equipo todavía.", [px + 14.0, by + 28.0], COL_GOLD, true);
+        batch.text("Captura uno con una Esfera para ver sus características y ponerle Silla.", [px + 14.0, by + 44.0], COL_MUTED, false);
+        return;
+    }
+
+    let slot = cs.selected_slot.min(cs.party.len() - 1);
+    let b = &cs.party[slot];
     let el = b.element();
     let ac = if b.shiny || b.evolved { COL_GOLD } else { el.color() };
-    draw_round_box(batch, p, 10.0, COL_SURFACE, Some(ac));
 
-    // Top Header
-    let star = if b.shiny || b.evolved { "★ " } else { "" };
-    let evo_txt = if b.evolved { " · EVOLUCIONADO" } else { "" };
-    batch.text(
-        &format!("✦ INTERFAZ DEL POKEBEAST — {star}{} (Nv.{}){evo_txt}", b.name, b.level),
-        [p[0] + 12.0, p[1] + 9.0],
-        ac,
-        true,
-    );
-    let back_r = [p[0] + p[2] - 74.0, p[1] + 6.0, 46.0, 17.0];
-    let close_r = [p[0] + p[2] - 25.0, p[1] + 6.0, 18.0, 17.0];
-    draw_round_btn(batch, back_r, "← Menú", COL_CYAN, in_rect(mouse, back_r), true);
-    draw_round_btn(batch, close_r, "×", COL_CRIMSON, in_rect(mouse, close_r), true);
+    // Compact party selector pills along the top of the tab (slots 1..=6)
+    let pill_w = (pw - 20.0) / 6.0;
+    for i in 0..MAX_PARTY {
+        let pr = [px + (i as f32) * (pill_w + 4.0), by + 2.0, pill_w, 16.0];
+        if let Some(pb) = cs.party.get(i) {
+            let lbl = fit_text(batch, &format!("{}. {}", i + 1, pb.name), pill_w - 8.0);
+            let sel = i == slot;
+            draw_round_btn(batch, pr, &lbl, if sel { COL_GOLD } else { pb.element().color() }, sel || in_rect(mouse, pr), true);
+        } else {
+            draw_round_btn(batch, pr, &format!("{}. —", i + 1), COL_BORDER, false, false);
+        }
+    }
 
-    // Left 3D Live Model Showcase + HP/XP Bars
-    let lw = (p[2] * 0.34).clamp(116.0, 150.0);
-    let view_r = [p[0] + 10.0, p[1] + 28.0, lw, p[3] - 74.0];
+    let cy = by + 22.0;
+    let ch = (bh - 26.0).max(120.0);
+
+    // Left 3D Showcase + HP & XP bars
+    let lw = (pw * 0.34).clamp(112.0, 148.0);
+    let view_h = (ch - 34.0).max(74.0);
+    let view_r = [px, cy, lw, view_h];
     draw_round_box(batch, view_r, 8.0, 0xEE06_0C18, Some(ac));
-    let sp_sc = find_species(&b.kind).map_or(22.0, |s| s.gui_scale) * (view_r[3] / 108.0);
+    let sp_sc = find_species(&b.kind).map_or(22.0, |s| s.gui_scale) * (view_h / 108.0);
     let _ = batch.entity(
         &make_gui_entity(&b.kind, &b.variant),
         GuiEntityView::new(
@@ -4443,33 +4692,33 @@ fn render_beast_sheet_screen(
             GuiEntityLook::At(mouse),
         ),
     );
-    batch.text(el.label(), [view_r[0] + 7.0, view_r[1] + 6.0], el.color(), true);
-    batch.text(b.mount_kind().label(), [view_r[0] + 7.0, view_r[1] + view_r[3] - 12.0], COL_MUTED, false);
+    let el_fit = fit_text(batch, el.label(), lw - 12.0);
+    let mk_fit = fit_text(batch, b.mount_kind().label(), lw - 12.0);
+    batch.text(&el_fit, [view_r[0] + 6.0, view_r[1] + 5.0], el.color(), true);
+    batch.text(&mk_fit, [view_r[0] + 6.0, view_r[1] + view_r[3] - 11.0], COL_MUTED, false);
 
-    // HP & XP bars under 3D showcase
-    let hy = view_r[1] + view_r[3] + 6.0;
+    let hy = view_r[1] + view_r[3] + 5.0;
     let hp_r = (b.hp / b.max_hp.max(1.0)).clamp(0.0, 1.0);
-    draw_round_bar(batch, [view_r[0], hy, lw, 10.0], hp_r, if b.is_fainted() { COL_CRIMSON } else { COL_EMERALD });
-    let hp_lbl = format!("HP {:.0}/{:.0}", b.hp, b.max_hp);
+    draw_round_bar(batch, [px, hy, lw, 9.5], hp_r, if b.is_fainted() { COL_CRIMSON } else { COL_EMERALD });
+    let hp_lbl = fit_text(batch, &format!("HP {:.0}/{:.0}", b.hp, b.max_hp), lw - 6.0);
     let hlw = batch.text_width(&hp_lbl);
-    batch.text(&hp_lbl, [view_r[0] + (lw - hlw) * 0.5, hy + 1.0], 0xFFFF_FFFF, true);
+    batch.text(&hp_lbl, [px + (lw - hlw) * 0.5, hy + 0.8], 0xFFFF_FFFF, true);
 
     let xp_r = (b.xp as f32 / b.xp_to_next().max(1) as f32).clamp(0.0, 1.0);
-    draw_round_bar(batch, [view_r[0], hy + 14.0, lw, 6.0], xp_r, COL_CYAN);
-    batch.text(&format!("XP {}/{}", b.xp, b.xp_to_next()), [view_r[0] + 2.0, hy + 23.0], COL_MUTED, false);
+    draw_round_bar(batch, [px, hy + 13.0, lw, 5.5], xp_r, COL_CYAN);
+    let xp_lbl = fit_text(batch, &format!("XP {}/{}", b.xp, b.xp_to_next()), lw - 4.0);
+    batch.text(&xp_lbl, [px + 2.0, hy + 21.0], COL_MUTED, false);
 
-    // Right Column: Equipment / Saddle Slot Card + Controls + Full Characteristics & Moves
-    let rx = p[0] + lw + 18.0;
-    let rw = p[2] - lw - 28.0;
-    let top_y = p[1] + 28.0;
+    // Right Column: Saddle Equipment Slot (ONLY saddle, NO mount button) + Overflow-Proof Characteristics
+    let rx = px + lw + 8.0;
+    let rw = (pw - lw - 8.0).max(160.0);
+    let text_max = (rw - 16.0).max(80.0);
 
-    // 1) Dedicated Saddle Equipment Card!
-    let eq_r = [rx, top_y, rw, 54.0];
+    // 1) Saddle Equipment Card
+    let eq_h = 48.0;
+    let eq_r = [rx, cy, rw, eq_h];
     draw_round_box(batch, eq_r, 8.0, COL_CARD, Some(if b.saddled { COL_EMERALD } else { COL_GOLD }));
-    batch.text("EQUIPAMIENTO DE MONTURA", [rx + 8.0, top_y + 5.0], COL_GOLD, true);
-
-    // Visual Saddle Equipment Slot (32x32 square slot with real Saddle icon when equipped!)
-    let slot_r = [rx + 8.0, top_y + 16.0, 32.0, 32.0];
+    let slot_r = [rx + 8.0, cy + 8.0, 32.0, 32.0];
     draw_round_box(
         batch,
         slot_r,
@@ -4487,14 +4736,13 @@ fn render_beast_sheet_screen(
 
     let sx = rx + 48.0;
     let sw_btn = (rw - 56.0).max(80.0);
-    batch.text(
-        if b.saddled { "✓ Silla de Montura Equipada" } else { "Vacío — Sin Silla de Montura" },
-        [sx, top_y + 16.0],
-        if b.saddled { COL_EMERALD } else { COL_MUTED },
-        true,
+    let st_lbl = fit_text(
+        batch,
+        if b.saddled { "✓ Silla de Montura Equipada" } else { "Sin Silla — Equipa para montar con [M]" },
+        sw_btn,
     );
-    let saddle_btn = [sx, top_y + 29.0, sw_btn * 0.52 - 3.0, 19.0];
-    let mount_btn = [sx + sw_btn * 0.52 + 2.0, top_y + 29.0, sw_btn * 0.48 - 2.0, 19.0];
+    batch.text(&st_lbl, [sx, cy + 7.0], if b.saddled { COL_EMERALD } else { COL_MUTED }, true);
+    let saddle_btn = [sx, cy + 20.0, sw_btn, 20.0];
     draw_round_btn(
         batch,
         saddle_btn,
@@ -4503,141 +4751,94 @@ fn render_beast_sheet_screen(
         in_rect(mouse, saddle_btn),
         true,
     );
-    draw_round_btn(
-        batch,
-        mount_btn,
-        "🐎 Montar [M]",
-        COL_EMERALD,
-        in_rect(mouse, mount_btn),
-        b.saddled && !b.is_fainted(),
-    );
 
-    // 2) Quick Orders & Deploy Row
-    let ord_y = top_y + 59.0;
-    let qw = (rw - 9.0) / 4.0;
-    let b_dep = [rx, ord_y, qw, 18.0];
-    let b_atk = [rx + qw + 3.0, ord_y, qw, 18.0];
-    let b_def = [rx + (qw + 3.0) * 2.0, ord_y, qw, 18.0];
-    let b_sty = [rx + (qw + 3.0) * 3.0, ord_y, qw, 18.0];
-    draw_round_btn(batch, b_dep, if b.active { "Guardar" } else { "Sacar" }, COL_CYAN, in_rect(mouse, b_dep), !b.is_fainted());
-    draw_round_btn(batch, b_atk, "⚔ Atq", COL_CRIMSON, b.order == BeastOrder::Attack || in_rect(mouse, b_atk), true);
-    draw_round_btn(batch, b_def, "🛡 Def", COL_CYAN, b.order == BeastOrder::Defend || in_rect(mouse, b_def), true);
-    draw_round_btn(batch, b_sty, "✋ Quieto", COL_GOLD, b.order == BeastOrder::Stay || in_rect(mouse, b_sty), true);
-
-    // 3) Full Characteristics, IVs, Evolution & 4 Abilities Card
-    let info_y = ord_y + 23.0;
-    let info_h = (p[1] + p[3] - info_y - 10.0).max(60.0);
+    // 2) Full Characteristics, IVs, Evolution & 4 Abilities Card (strictly fitted with `fit_text`!)
+    let info_y = cy + eq_h + 6.0;
+    let info_h = (ch - eq_h - 6.0).max(74.0);
     draw_round_box(batch, [rx, info_y, rw, info_h], 8.0, COL_CARD, Some(COL_BORDER));
-    batch.text(
-        &format!("Naturaleza: {}  ·  Rasgo: {} ({})", b.nature.label(), b.trait_kind.label(), b.trait_kind.desc()),
-        [rx + 8.0, info_y + 6.0],
-        COL_TEXT,
-        false,
+
+    let star = if b.shiny || b.evolved { "★ " } else { "" };
+    let evo_tag = if b.evolved { " · EVO" } else { "" };
+    let l1 = fit_text(
+        batch,
+        &format!("{star}{}  Nv.{} {} · {}{evo_tag}", b.name, b.level, b.rank_badge(), el.label()),
+        text_max,
     );
-    batch.text(
-        &format!("IVs [{}]  HP:{}  ATQ:{}  DEF:{}  VEL:{}  ·  ATQ {:.1}", b.iv_grade(), b.iv_hp, b.iv_atk, b.iv_def, b.iv_spd, b.atk),
-        [rx + 8.0, info_y + 17.0],
-        COL_CYAN,
-        true,
+    batch.text(&l1, [rx + 8.0, info_y + 6.0], ac, true);
+
+    let l2 = fit_text(
+        batch,
+        &format!("Naturaleza: {} · Rasgo: {}", b.nature.label(), b.trait_kind.label()),
+        text_max,
     );
+    batch.text(&l2, [rx + 8.0, info_y + 17.0], COL_TEXT, false);
+
+    let l3 = fit_text(
+        batch,
+        &format!("Efecto: {} · ATQ {:.1}", b.trait_kind.desc(), b.atk),
+        text_max,
+    );
+    batch.text(&l3, [rx + 8.0, info_y + 27.0], COL_GOLD, false);
+
+    let l4 = fit_text(
+        batch,
+        &format!("IVs [{}]  HP:{}  ATQ:{}  DEF:{}  VEL:{}", b.iv_grade(), b.iv_hp, b.iv_atk, b.iv_def, b.iv_spd),
+        text_max,
+    );
+    batch.text(&l4, [rx + 8.0, info_y + 38.0], COL_CYAN, true);
+
     if let Some(sp) = find_species(&b.kind) {
-        let evo_info = if b.evolved {
+        let evo_raw = if b.evolved {
             format!("★ Evolución Nv.{EVOLUTION_LEVEL}: {} (Activa)", sp.evolved_name())
         } else {
-            format!("Evolución al Nv.{EVOLUTION_LEVEL}: {}", sp.evolved_name())
+            format!("Evolución Nv.{EVOLUTION_LEVEL}: {}", sp.evolved_name())
         };
-        batch.text(&evo_info, [rx + 8.0, info_y + 28.0], COL_VIOLET, false);
+        let l5 = fit_text(batch, &evo_raw, text_max);
+        batch.text(&l5, [rx + 8.0, info_y + 49.0], COL_VIOLET, false);
 
-        // 4 Moves 2x2 grid
         let ms = sp.moveset();
         let mw = (rw - 22.0) * 0.5;
         for (mi, ab) in ms.iter().enumerate() {
             let col_i = (mi % 2) as f32;
             let row_i = (mi / 2) as f32;
             let mx = rx + 8.0 + col_i * (mw + 6.0);
-            let my = info_y + 40.0 + row_i * 15.0;
-            if my + 12.0 <= info_y + info_h {
-                draw_capsule_shape(batch, [mx, my + 2.0, 3.0, 9.0], ab.color());
-                batch.text(&format!("[{}] {}", mi + 1, ab.name()), [mx + 6.0, my + 2.0], ab.color(), true);
+            let my = info_y + 61.0 + row_i * 14.0;
+            if my + 11.0 <= info_y + info_h - 3.0 {
+                draw_capsule_shape(batch, [mx, my + 2.0, 3.0, 8.5], ab.color());
+                let ab_fit = fit_text(batch, &format!("[{}] {}", mi + 1, ab.name()), (mw - 8.0).max(30.0));
+                batch.text(&ab_fit, [mx + 6.0, my + 2.0], ab.color(), true);
             }
         }
     }
 }
 
-fn handle_beast_sheet_click(
-    cs: &mut ClientState,
-    sw: f32,
-    sh: f32,
-    mouse: [f32; 2],
-    button: i32,
-) -> bool {
-    if button != 0 {
-        return true;
+fn handle_beast_info_click(cs: &mut ClientState, l: &Layout, by: f32, _bh: f32, mouse: [f32; 2]) {
+    if cs.party.is_empty() {
+        return;
     }
-    let p = beast_sheet_rect(sw, sh);
-    let back_r = [p[0] + p[2] - 74.0, p[1] + 6.0, 46.0, 17.0];
-    let close_r = [p[0] + p[2] - 25.0, p[1] + 6.0, 18.0, 17.0];
-    if in_rect(mouse, back_r) {
-        cs.screen_mode = ScreenMode::Main;
-        cs.queue_sound("poke_beasts:ui.tab", 0.5, 1.0);
-        return true;
-    }
-    if in_rect(mouse, close_r) {
-        cs.queue_sound("poke_beasts:ui.close", 0.5, 1.0);
-        cs.close_screen_queued = true;
-        return true;
+    let px = l.px + 10.0;
+    let pw = l.pw - 20.0;
+    let pill_w = (pw - 20.0) / 6.0;
+    for i in 0..MAX_PARTY {
+        let pr = [px + (i as f32) * (pill_w + 4.0), by + 2.0, pill_w, 16.0];
+        if in_rect(mouse, pr) && i < cs.party.len() {
+            cs.selected_slot = i;
+            cs.queue_sound("poke_beasts:ui.click", 0.55, 1.05);
+            return;
+        }
     }
 
-    let slot = cs.beast_sheet_slot.min(cs.party.len().saturating_sub(1));
-    let slot_u8 = slot as u8;
-    let lw = (p[2] * 0.34).clamp(116.0, 150.0);
-    let rx = p[0] + lw + 18.0;
-    let rw = p[2] - lw - 28.0;
-    let top_y = p[1] + 28.0;
-    let slot_r = [rx + 8.0, top_y + 16.0, 32.0, 32.0];
+    let slot = cs.selected_slot.min(cs.party.len() - 1);
+    let cy = by + 22.0;
+    let lw = (pw * 0.34).clamp(112.0, 148.0);
+    let rx = px + lw + 8.0;
+    let rw = (pw - lw - 8.0).max(160.0);
+    let slot_r = [rx + 8.0, cy + 8.0, 32.0, 32.0];
     let sx = rx + 48.0;
     let sw_btn = (rw - 56.0).max(80.0);
-    let saddle_btn = [sx, top_y + 29.0, sw_btn * 0.52 - 3.0, 19.0];
-    let mount_btn = [sx + sw_btn * 0.52 + 2.0, top_y + 29.0, sw_btn * 0.48 - 2.0, 19.0];
-
-    // Clicking either the visual Saddle Slot OR the "Equipar/Quitar Silla" button toggles the saddle!
+    let saddle_btn = [sx, cy + 20.0, sw_btn, 20.0];
     if in_rect(mouse, saddle_btn) || in_rect(mouse, slot_r) {
-        cs.queued_c2s.push(vec![OP_TOGGLE_SADDLE, slot_u8]);
+        cs.queued_c2s.push(vec![OP_TOGGLE_SADDLE, slot as u8]);
         cs.queue_sound("poke_beasts:ui.click", 0.65, 1.12);
-        return true;
     }
-    if in_rect(mouse, mount_btn) && cs.party.get(slot).is_some_and(|b| b.saddled && !b.is_fainted()) {
-        cs.queued_c2s.push(vec![OP_TOGGLE_MOUNT, slot_u8]);
-        cs.queue_sound("poke_beasts:fx.smash_deploy", 0.6, 1.1);
-        cs.close_screen_queued = true;
-        return true;
-    }
-
-    let ord_y = top_y + 59.0;
-    let qw = (rw - 9.0) / 4.0;
-    let b_dep = [rx, ord_y, qw, 18.0];
-    let b_atk = [rx + qw + 3.0, ord_y, qw, 18.0];
-    let b_def = [rx + (qw + 3.0) * 2.0, ord_y, qw, 18.0];
-    let b_sty = [rx + (qw + 3.0) * 3.0, ord_y, qw, 18.0];
-    if in_rect(mouse, b_dep) {
-        cs.queued_c2s.push(vec![OP_TOGGLE_DEPLOY, slot_u8]);
-        cs.queue_sound("poke_beasts:ui.click", 0.55, 1.05);
-        return true;
-    }
-    if in_rect(mouse, b_atk) {
-        cs.queued_c2s.push(vec![OP_SET_ORDER, slot_u8, BeastOrder::Attack as u8]);
-        cs.queue_sound("poke_beasts:ui.click", 0.55, 1.1);
-        return true;
-    }
-    if in_rect(mouse, b_def) {
-        cs.queued_c2s.push(vec![OP_SET_ORDER, slot_u8, BeastOrder::Defend as u8]);
-        cs.queue_sound("poke_beasts:ui.click", 0.55, 1.0);
-        return true;
-    }
-    if in_rect(mouse, b_sty) {
-        cs.queued_c2s.push(vec![OP_SET_ORDER, slot_u8, BeastOrder::Stay as u8]);
-        cs.queue_sound("poke_beasts:ui.click", 0.55, 0.9);
-        return true;
-    }
-    true
 }

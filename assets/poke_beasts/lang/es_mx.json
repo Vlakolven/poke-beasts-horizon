@@ -53,5 +53,7 @@
   "key.poke_beasts.mount_beast": "Montar / Bajar de Compañero",
   "key.poke_beasts.quick_swap": "Cambiar Compañero Rápido",
   "key.poke_beasts.world_map": "Mapa Global de PokeBeasts",
-  "key.poke_beasts.dungeons_cam": "Activar/Desactivar Cámara Cenital (Dungeons)"
+  "key.poke_beasts.dungeons_cam": "Activar/Desactivar Cámara Cenital (Dungeons)",
+  "key.poke_beasts.settings_menu": "Menú Cámara Cenital, Zoom e Interfaz",
+  "key.poke_beasts.compendium_menu": "Menú Recetas, Guía y Bestiario"
 }

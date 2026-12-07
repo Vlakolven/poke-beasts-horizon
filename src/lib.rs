@@ -15,16 +15,17 @@ pub mod ui;
 use std::sync::Arc;
 
 use mod_api::{
-    AttackEntityEvent, CameraPoseEvent, ClientHost, ClientTickPostEvent, ComputeFovEvent,
-    CustomSpawnerTickEvent, EntityInteractEvent, Flow, Hand, HearsProjectileImpactsEvent, Hooks,
-    Host, HostSide, IPayloadContext, IPayloadHandler, InteractionResult, KeyConflictContext,
-    KeyRegistration, LevelDimension, LevelTickPostEvent, LivingDeathEvent,
-    ModifyCustomSpawnersEvent, MovementInputEvent, PayloadBytes, PayloadHandleError, PayloadId,
-    PlayerLoggedInEvent, PlayerLoggedOutEvent, ProjectileImpactEvent, ProjectileLaunchEvent,
-    RegisterEntityRenderersEvent, Registrar, RegistrationContext, RenderGuiPostEvent,
-    RenderHandEvent, RightClickBlockEvent, RightClickItemEvent, ScreenCharTypedPreEvent,
-    ScreenKeyPressedPreEvent, ScreenMouseButtonPressedPreEvent, ScreenRenderPostEvent, ServerHost,
-    ShaderParamsEvent, SpawnerKey,
+    AttackEntityEvent, CalculatePlayerTurnEvent, CameraPoseEvent, ClientHost, ClientTickPostEvent,
+    ComputeFovEvent, CustomSpawnerTickEvent, EntityInteractEvent, Flow, Hand,
+    HearsProjectileImpactsEvent, Hooks, Host, HostSide, IPayloadContext, IPayloadHandler,
+    InteractionResult, KeyConflictContext, KeyRegistration, LevelDimension, LevelTickPostEvent,
+    LivingDeathEvent, ModifyCustomSpawnersEvent, MovementInputEvent, PayloadBytes,
+    PayloadHandleError, PayloadId, PlayerLoggedInEvent, PlayerLoggedOutEvent,
+    ProjectileImpactEvent, ProjectileLaunchEvent, RegisterEntityRenderersEvent, Registrar,
+    RegistrationContext, RenderGuiPostEvent, RenderHandEvent, RightClickBlockEvent,
+    RightClickItemEvent, ScreenCharTypedPreEvent, ScreenKeyPressedPreEvent,
+    ScreenMouseButtonPressedPreEvent, ScreenRenderPostEvent, ServerHost, ShaderParamsEvent,
+    SpawnerKey,
 };
 
 use crate::net::{OP_REQUEST_SYNC, PAYLOAD_C2S, PAYLOAD_S2C};
@@ -39,6 +40,8 @@ pub const KEY_MOUNT: &str = "mount_beast";
 pub const KEY_SWAP: &str = "quick_swap";
 pub const KEY_MAP: &str = "world_map";
 pub const KEY_DUNGEONS_CAM: &str = "dungeons_cam";
+pub const KEY_SETTINGS_MENU: &str = "settings_menu";
+pub const KEY_COMPENDIUM_MENU: &str = "compendium_menu";
 const SPAWNER_KEY: &str = "poke_beasts:wildlife_spawner";
 
 struct C2sHandler;
@@ -115,6 +118,16 @@ impl Hooks for PokeBeastsMod {
         r.register_key_mapping(
             KeyRegistration::new(KEY_DUNGEONS_CAM, "key.keyboard.k")
                 .label("key.poke_beasts.dungeons_cam")
+                .context(KeyConflictContext::InGame),
+        );
+        r.register_key_mapping(
+            KeyRegistration::new(KEY_SETTINGS_MENU, "key.keyboard.o")
+                .label("key.poke_beasts.settings_menu")
+                .context(KeyConflictContext::InGame),
+        );
+        r.register_key_mapping(
+            KeyRegistration::new(KEY_COMPENDIUM_MENU, "key.keyboard.j")
+                .label("key.poke_beasts.compendium_menu")
                 .context(KeyConflictContext::InGame),
         );
 
@@ -354,6 +367,10 @@ impl Hooks for PokeBeastsMod {
 
     fn movement_input(&self, host: &dyn ClientHost, event: &mut MovementInputEvent) {
         ui::on_movement_input(host, event);
+    }
+
+    fn calculate_player_turn(&self, _host: &dyn ClientHost, event: &mut CalculatePlayerTurnEvent) {
+        ui::on_calculate_player_turn(event);
     }
 
     fn shader_params(&self, host: &dyn ClientHost, event: &mut ShaderParamsEvent<'_>) {
@@ -726,5 +743,22 @@ mod tests {
         // Opposite yaw (180 deg difference): W maps to -1 forward
         let (f3, s3) = remap_dungeons_movement(1.0, 0.0, 225.0, 45.0);
         assert!((f3 + 1.0).abs() < 1e-5 && s3.abs() < 1e-5);
+    }
+
+    #[test]
+    fn v360_dungeons_wasd_facing_and_shortest_angle() {
+        use crate::ui::{dungeons_wasd_facing_yaw, shortest_angle_step};
+
+        // Pressing W with camera yaw 45 deg faces 45 deg
+        let y_w = dungeons_wasd_facing_yaw(1.0, 0.0, 45.0);
+        assert!((y_w - 45.0).abs() < 1e-3, "got {y_w}");
+
+        // Pressing S with camera yaw 45 deg faces -135 deg (opposite)
+        let y_s = dungeons_wasd_facing_yaw(-1.0, 0.0, 45.0);
+        assert!((y_s + 135.0).abs() < 1e-3, "got {y_s}");
+
+        // Shortest-arc wrap across -180 / +180 boundary
+        let stepped = shortest_angle_step(170.0, -170.0, 0.5);
+        assert!((stepped - 180.0).abs() < 1e-3, "got {stepped}");
     }
 }

@@ -53,5 +53,7 @@
   "key.poke_beasts.mount_beast": "Mount / Dismount Companion",
   "key.poke_beasts.quick_swap": "Quick Swap Companion",
   "key.poke_beasts.world_map": "Global World Map",
-  "key.poke_beasts.dungeons_cam": "Toggle Dungeons Top-Down Camera"
+  "key.poke_beasts.dungeons_cam": "Toggle Dungeons Top-Down Camera",
+  "key.poke_beasts.settings_menu": "Camera, Zoom & UI Settings",
+  "key.poke_beasts.compendium_menu": "Recipes, Guide & Bestiary"
 }

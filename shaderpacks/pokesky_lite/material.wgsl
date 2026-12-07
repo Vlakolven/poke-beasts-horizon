@@ -18,17 +18,19 @@ fn material(input: MaterialInput) -> Surface {
         discard;
     }
 
-    // Dynamic multi-story roof cutaway driven by PokeBeasts Dungeons Top-Down Camera (`frame.mods[0]`)
+    // Dynamic multi-story indoor cutaway driven by PokeBeasts Dungeons Camera (`frame.mods[0..1]`)
+    // Cuts ceiling/upper floors above `cut_y` AND hides lower floors below `floor_y` (keeping open-air visible!).
     let world_p = input.position + frame.camera_position;
     let cut_rad = frame.mods[0].w;
     if cut_rad > 0.25 {
         let cut_y = frame.mods[0].y;
-        if world_p.y > cut_y {
-            let d_xz = length(world_p.xz - frame.mods[0].xz);
-            let cone_rad = cut_rad + (world_p.y - cut_y) * 0.45;
-            if d_xz < cone_rad {
-                discard;
-            }
+        let floor_y = frame.mods[1].x;
+        let d_xz = length(world_p.xz - frame.mods[0].xz);
+        if world_p.y > cut_y && d_xz < cut_rad + (world_p.y - cut_y) * 0.45 {
+            discard;
+        }
+        if world_p.y < floor_y && d_xz < cut_rad + 6.0 && input.light.y < 0.55 {
+            discard;
         }
     }
 
