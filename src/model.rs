@@ -3,11 +3,14 @@
 
 use std::collections::HashSet;
 
-use crate::species::{find_species, Element, MountKind, Nature, SpecialAbility, SpeciesInfo};
+use crate::species::{
+    find_species, BeastTrait, Element, MountKind, Nature, SpecialAbility, SpeciesInfo,
+};
 
 pub const MAX_PARTY: usize = 6;
 pub const MAX_PC: usize = 36;
 pub const MAX_LEVEL: u16 = 50;
+pub const EVOLUTION_LEVEL: u16 = 30;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
@@ -58,6 +61,15 @@ pub struct BeastEntry {
     pub nature: Nature,
     /// Optional preserved visual variant key (e.g., "Color=14", "Variant=minecraft:tabby", "Age=-24000").
     pub variant: String,
+    /// Random individual passive characteristic rolled on capture.
+    pub trait_kind: BeastTrait,
+    /// Random Individual Values (0..=15) rolled per animal/monster.
+    pub iv_hp: u8,
+    pub iv_atk: u8,
+    pub iv_def: u8,
+    pub iv_spd: u8,
+    /// True once this beast has evolved at Level 30!
+    pub evolved: bool,
 }
 
 impl BeastEntry {
@@ -69,10 +81,39 @@ impl BeastEntry {
         nature: Nature,
         variant: String,
     ) -> Self {
+        Self::from_species_rolled(
+            info,
+            current_hp,
+            level,
+            shiny,
+            nature,
+            variant,
+            BeastTrait::IronHeart,
+            [8, 8, 8, 8],
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn from_species_rolled(
+        info: &SpeciesInfo,
+        current_hp: f32,
+        level: u16,
+        shiny: bool,
+        nature: Nature,
+        variant: String,
+        trait_kind: BeastTrait,
+        ivs: [u8; 4],
+    ) -> Self {
         let lv = level.clamp(1, MAX_LEVEL);
+        let evolved = lv >= EVOLUTION_LEVEL;
+        let name = if evolved {
+            info.evolved_name()
+        } else {
+            info.name.to_owned()
+        };
         let mut e = Self {
             kind: info.id.to_owned(),
-            name: info.name.to_owned(),
+            name,
             level: lv,
             xp: 0,
             hp: current_hp.max(1.0),
@@ -83,10 +124,46 @@ impl BeastEntry {
             shiny,
             nature,
             variant,
+            trait_kind,
+            iv_hp: ivs[0].min(15),
+            iv_atk: ivs[1].min(15),
+            iv_def: ivs[2].min(15),
+            iv_spd: ivs[3].min(15),
+            evolved,
         };
         e.recalc_stats();
         e.hp = current_hp.clamp(1.0, e.max_hp);
         e
+    }
+
+    pub fn iv_total(&self) -> u16 {
+        u16::from(self.iv_hp) + u16::from(self.iv_atk) + u16::from(self.iv_def) + u16::from(self.iv_spd)
+    }
+
+    pub fn iv_grade(&self) -> &'static str {
+        match self.iv_total() {
+            54..=60 => "S+",
+            46..=53 => "S",
+            36..=45 => "A",
+            24..=35 => "B",
+            _ => "C",
+        }
+    }
+
+    /// Triggers Level-30 Evolution if eligible, returning the new evolved form name!
+    pub fn check_evolution(&mut self) -> Option<String> {
+        if self.evolved || self.level < EVOLUTION_LEVEL {
+            return None;
+        }
+        let info = find_species(&self.kind)?;
+        let evo_name = info.evolved_name();
+        self.evolved = true;
+        if self.name == info.name {
+            self.name = evo_name.clone();
+        }
+        self.recalc_stats();
+        self.hp = self.max_hp;
+        Some(evo_name)
     }
 
     pub fn xp_to_next(&self) -> u32 {
@@ -121,8 +198,25 @@ impl BeastEntry {
                 1 => 1.12,
                 _ => 1.0,
             };
-            self.max_hp = ((info.base_hp + lv_bonus * 2.8) * self.nature.hp_mult() * shiny_mult * rank_mult).round();
-            self.atk = (info.base_atk + lv_bonus * 0.72) * self.nature.atk_mult() * shiny_mult * rank_mult;
+            let evo_hp_mult = if self.evolved { 1.30 } else { 1.0 };
+            let evo_atk_mult = if self.evolved { 1.28 } else { 1.0 };
+            let iv_hp_mult = 0.90 + f32::from(self.iv_hp.min(15)) * 0.015;
+            let iv_atk_mult = 0.90 + f32::from(self.iv_atk.min(15)) * 0.015;
+            self.max_hp = ((info.base_hp + lv_bonus * 2.8)
+                * self.nature.hp_mult()
+                * self.trait_kind.hp_mult()
+                * iv_hp_mult
+                * shiny_mult
+                * rank_mult
+                * evo_hp_mult)
+                .round();
+            self.atk = (info.base_atk + lv_bonus * 0.72)
+                * self.nature.atk_mult()
+                * self.trait_kind.atk_mult()
+                * iv_atk_mult
+                * shiny_mult
+                * rank_mult
+                * evo_atk_mult;
             if self.hp > self.max_hp {
                 self.hp = self.max_hp;
             }
@@ -166,7 +260,7 @@ impl BeastEntry {
         let clean_name = self.name.replace(['|', '\n', '\r'], " ");
         let clean_var = self.variant.replace(['|', '\n', '\r'], "");
         format!(
-            "{}|{}|{}|{}|{:.1}|{:.1}|{:.2}|{}|{}|{}|{}",
+            "{}|{}|{}|{}|{:.1}|{:.1}|{:.2}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
             self.kind,
             clean_name,
             self.level,
@@ -178,10 +272,16 @@ impl BeastEntry {
             u8::from(self.shiny),
             self.nature as u8,
             clean_var,
+            self.trait_kind as u8,
+            self.iv_hp,
+            self.iv_atk,
+            self.iv_def,
+            self.iv_spd,
+            u8::from(self.evolved),
         )
     }
 
-    /// Backwards compatible with v1.0.0 8-field lines AND v2.0.0 11-field lines!
+    /// Backwards compatible with v1 (8 fields), v2/v3 (11 fields), and v3.4 (17 fields)!
     pub fn parse_line(line: &str) -> Option<Self> {
         let p: Vec<&str> = line.trim().split('|').collect();
         if p.len() < 8 {
@@ -198,6 +298,24 @@ impl BeastEntry {
         let shiny = p.get(8).and_then(|s| s.parse::<u8>().ok()).unwrap_or(0) != 0;
         let nature = Nature::from_u8(p.get(9).and_then(|s| s.parse::<u8>().ok()).unwrap_or(0));
         let variant = p.get(10).map(|s| (*s).to_owned()).unwrap_or_default();
+        // Deterministic fallback seed for legacy saves so old beasts get varied traits/IVs!
+        let seed: u64 = kind
+            .bytes()
+            .chain(name.bytes())
+            .fold(0x517C_C1B7u64, |acc, b| acc.wrapping_mul(31).wrapping_add(u64::from(b)));
+        let trait_kind = BeastTrait::from_u8(
+            p.get(11)
+                .and_then(|s| s.parse::<u8>().ok())
+                .unwrap_or((seed & 7) as u8),
+        );
+        let iv_hp = p.get(12).and_then(|s| s.parse::<u8>().ok()).unwrap_or(((seed >> 3) & 15) as u8).min(15);
+        let iv_atk = p.get(13).and_then(|s| s.parse::<u8>().ok()).unwrap_or(((seed >> 7) & 15) as u8).min(15);
+        let iv_def = p.get(14).and_then(|s| s.parse::<u8>().ok()).unwrap_or(((seed >> 11) & 15) as u8).min(15);
+        let iv_spd = p.get(15).and_then(|s| s.parse::<u8>().ok()).unwrap_or(((seed >> 15) & 15) as u8).min(15);
+        let evolved = p
+            .get(16)
+            .and_then(|s| s.parse::<u8>().ok())
+            .map_or(level >= EVOLUTION_LEVEL, |v| v != 0);
         let mut entry = Self {
             kind,
             name,
@@ -211,6 +329,12 @@ impl BeastEntry {
             shiny,
             nature,
             variant,
+            trait_kind,
+            iv_hp,
+            iv_atk,
+            iv_def,
+            iv_spd,
+            evolved,
         };
         entry.recalc_stats();
         Some(entry)

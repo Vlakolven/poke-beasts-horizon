@@ -66,7 +66,47 @@ def blend_px(buf: bytearray, w: int, x: int, y: int, rgba):
     buf[idx:idx + 4] = bytes((clamp_u8(r), clamp_u8(g), clamp_u8(b), clamp_u8(oa * 255)))
 
 
+THEMES = {
+    "Cyber": {
+        "desc": "§bPokeBeasts UI: Cyber Neon §7— Cristal obsidiana redondeado + brillo cian/oro",
+        "top": (14, 20, 36), "bot": (9, 13, 25),
+        "slot_top": (9, 13, 24), "slot_bot": (13, 19, 34), "slot_rim": (44, 62, 98),
+        "border": (56, 178, 240), "accent1": (252, 210, 48), "accent2": (64, 216, 255),
+        "xp1": (48, 198, 250), "xp2": (74, 236, 132), "rad_mult": 1.0, "stripe": None,
+    },
+    "Hyrule": {
+        "desc": "§6PokeBeasts UI: Hyrule Pergamino §7— Madera oscura, doble marco dorado RPG",
+        "top": (42, 30, 18), "bot": (26, 18, 10),
+        "slot_top": (22, 16, 10), "slot_bot": (32, 22, 14), "slot_rim": (154, 124, 58),
+        "border": (212, 175, 55), "accent1": (245, 205, 70), "accent2": (72, 214, 136),
+        "xp1": (56, 186, 118), "xp2": (220, 196, 74), "rad_mult": 0.25, "stripe": None,
+    },
+    "PokeLab": {
+        "desc": "§cPokeBeasts UI: PokéLab Holo §7— Acero técnico, banda carmesí y borde plata",
+        "top": (32, 40, 56), "bot": (22, 28, 42),
+        "slot_top": (18, 24, 36), "slot_bot": (26, 34, 48), "slot_rim": (152, 168, 194),
+        "border": (226, 232, 240), "accent1": (255, 68, 92), "accent2": (248, 250, 252),
+        "xp1": (255, 68, 92), "xp2": (252, 196, 72), "rad_mult": 0.35, "stripe": (255, 59, 85),
+    },
+    "Sakura": {
+        "desc": "§dPokeBeasts UI: Sakura Zen §7— Cristal ciruela suave y pétalos rosa pastel",
+        "top": (42, 22, 44), "bot": (28, 14, 30),
+        "slot_top": (24, 12, 28), "slot_bot": (34, 18, 38), "slot_rim": (188, 114, 156),
+        "border": (255, 158, 201), "accent1": (255, 178, 214), "accent2": (255, 226, 240),
+        "xp1": (255, 132, 188), "xp2": (255, 208, 152), "rad_mult": 1.25, "stripe": None,
+    },
+}
+CUR = THEMES["Cyber"]
+
+
 def draw_round_panel(buf, bw, rx, ry, rw, rh, rad, top_rgb, bot_rgb, alpha, border_rgb=None, border_w=1.4):
+    # Remap default obsidian palette dynamically to the active theme while keeping distinct custom accents!
+    rad = max(1.0, rad * CUR["rad_mult"])
+    if top_rgb[0] < 35 and top_rgb[2] < 60:
+        top_rgb = CUR["top"]
+        bot_rgb = CUR["bot"]
+    if border_rgb is not None and border_rgb[2] > 180 and border_rgb[0] < 90:
+        border_rgb = CUR["border"]
     x0, y0 = max(0, int(rx) - 1), max(0, int(ry) - 1)
     x1, y1 = min(bw, int(rx + rw) + 2), int(ry + rh) + 2
     bh = len(buf) // (bw * 4)
@@ -81,17 +121,18 @@ def draw_round_panel(buf, bw, rx, ry, rw, rh, rad, top_rgb, bot_rgb, alpha, bord
             if d > 0.7:
                 continue
             cov = max(0.0, min(1.0, 0.65 - d))
-            if border_rgb is not None and d > -border_w:
+            if CUR["stripe"] is not None and (y - ry) < 2.2 and rh >= 14:
+                sc = CUR["stripe"]
+                blend_px(buf, bw, x, y, (sc[0], sc[1], sc[2], clamp_u8(cov * 255)))
+            elif border_rgb is not None and d > -border_w:
                 blend_px(buf, bw, x, y, (border_rgb[0], border_rgb[1], border_rgb[2], clamp_u8(cov * 255)))
             else:
-                # Subtle top-edge glass sheen inside every rounded vanilla panel & button
                 sheen = 22.0 if (y - ry) < 2.2 else 0.0
                 blend_px(buf, bw, x, y, (clamp_u8(fr + sheen), clamp_u8(fg + sheen), clamp_u8(fb + sheen), clamp_u8(cov * alpha)))
 
 
 def draw_slot_recess(buf, bw, sx, sy, sw=18, sh=18):
-    # Rounded recessed dark obsidian slot with crisp soft slate rim
-    draw_round_panel(buf, bw, sx + 0.5, sy + 0.5, sw - 1.0, sh - 1.0, 3.0, (9, 13, 24), (13, 19, 34), 240, (44, 62, 98), 1.0)
+    draw_round_panel(buf, bw, sx + 0.5, sy + 0.5, sw - 1.0, sh - 1.0, 3.0, CUR["slot_top"], CUR["slot_bot"], 240, CUR["slot_rim"], 1.0)
 
 
 def make_grid_png(rows, pal) -> bytes:
@@ -121,10 +162,10 @@ def build_hotbar_selection() -> bytes:
     # Glowing golden-cyan rounded selection ring (transparent interior!)
     for y in range(h):
         gy = y / (h - 1)
-        # Smooth gold-top to cyan-bottom gradient glow!
-        r = clamp_u8(252 * (1 - gy) + 64 * gy)
-        g = clamp_u8(210 * (1 - gy) + 216 * gy)
-        b = clamp_u8(48 * (1 - gy) + 255 * gy)
+        a1, a2 = CUR["accent1"], CUR["accent2"]
+        r = clamp_u8(a1[0] * (1 - gy) + a2[0] * gy)
+        g = clamp_u8(a1[1] * (1 - gy) + a2[1] * gy)
+        b = clamp_u8(a1[2] * (1 - gy) + a2[2] * gy)
         for x in range(w):
             d = rounded_sdf(x + 0.5, y + 0.5, w, h, 5.0)
             if -2.3 <= d <= 0.5:
@@ -155,11 +196,11 @@ def build_xp_bar(filled: bool) -> bytes:
                 d = rounded_sdf(x + 0.5, y + 0.5, w, h, 2.2)
                 if d <= 0.3:
                     gx = x / (w - 1)
-                    # Vibrant cyan -> emerald horizontal gradient with glossy top!
+                    x1, x2 = CUR["xp1"], CUR["xp2"]
                     hi = 1.15 if y <= 1 else 0.92
-                    r = clamp_u8((48 * (1 - gx) + 74 * gx) * hi)
-                    g = clamp_u8((198 * (1 - gx) + 236 * gx) * hi)
-                    b = clamp_u8((250 * (1 - gx) + 132 * gx) * hi)
+                    r = clamp_u8((x1[0] * (1 - gx) + x2[0] * gx) * hi)
+                    g = clamp_u8((x1[1] * (1 - gx) + x2[1] * gx) * hi)
+                    b = clamp_u8((x1[2] * (1 - gx) + x2[2] * gx) * hi)
                     cov = max(0.0, min(1.0, 0.5 - d))
                     blend_px(buf, w, x, y, (r, g, b, clamp_u8(cov * 255)))
     return encode_png_rgba(w, h, buf)
@@ -451,11 +492,11 @@ def build_hud_icons():
     }
 
 
-def main():
-    os.makedirs(os.path.dirname(OUT_ZIP), exist_ok=True)
+def build_pack(out_zip: str, desc: str):
+    os.makedirs(os.path.dirname(out_zip), exist_ok=True)
     mcmeta = {
         "pack": {
-            "description": "§bPokeBeasts UI Theme §7— HUD y Menús modernos redondeados",
+            "description": desc,
             "min_format": 64,
             "max_format": 999,
         }
@@ -469,10 +510,9 @@ def main():
     scr_meta = json.dumps({"gui": {"scaling": {"type": "nine_slice", "width": 6, "height": 32, "border": 2}}}, indent=2)
 
     base = "assets/minecraft/textures/gui/sprites"
-    with zipfile.ZipFile(OUT_ZIP, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+    with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("pack.mcmeta", json.dumps(mcmeta, indent=2, ensure_ascii=False) + "\n")
 
-        # HUD Hotbar, Selector, Offhand & XP Bar
         zf.writestr(f"{base}/hud/hotbar.png", build_hotbar())
         zf.writestr(f"{base}/hud/hotbar_selection.png", build_hotbar_selection())
         zf.writestr(f"{base}/hud/hotbar_offhand_left.png", build_offhand(True))
@@ -480,11 +520,9 @@ def main():
         zf.writestr(f"{base}/hud/experience_bar_background.png", build_xp_bar(False))
         zf.writestr(f"{base}/hud/experience_bar_progress.png", build_xp_bar(True))
 
-        # Hearts, Hunger & Armor
         for rel, data in build_hud_icons().items():
             zf.writestr(f"{base}/{rel}", data)
 
-        # Rounded Vanilla Buttons, Sliders, Scrollbars, Tooltips & Popups!
         for st in ("button", "button_highlighted", "button_disabled"):
             key = "normal" if st == "button" else st.replace("button_", "")
             zf.writestr(f"{base}/widget/{st}.png", build_button(key))
@@ -511,11 +549,20 @@ def main():
         zf.writestr(f"{base}/popup/background.png", build_popup_bg())
         zf.writestr(f"{base}/popup/background.png.mcmeta", pop_meta)
 
-        # Rounded Obsidian-Glass Inventory & Crafting Table Containers!
         zf.writestr("assets/minecraft/textures/gui/container/inventory.png", build_inventory_container())
         zf.writestr("assets/minecraft/textures/gui/container/crafting_table.png", build_crafting_table_container())
 
-    print(f"Built {OUT_ZIP} ({os.path.getsize(OUT_ZIP)} bytes)")
+    print(f"Built {out_zip} ({os.path.getsize(out_zip)} bytes)")
+
+
+def main():
+    global CUR
+    for tname, tcfg in THEMES.items():
+        CUR = tcfg
+        out_path = os.path.join(ROOT, "target", f"PokeBeasts_UI_{tname}.zip")
+        build_pack(out_path, tcfg["desc"])
+        if tname == "Cyber":
+            build_pack(OUT_ZIP, tcfg["desc"])
 
 
 if __name__ == "__main__":

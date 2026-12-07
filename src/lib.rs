@@ -36,6 +36,7 @@ pub const KEY_ATTACK: &str = "attack_cmd";
 pub const KEY_SPECIAL: &str = "special_ability";
 pub const KEY_MOUNT: &str = "mount_beast";
 pub const KEY_SWAP: &str = "quick_swap";
+pub const KEY_MAP: &str = "world_map";
 const SPAWNER_KEY: &str = "poke_beasts:wildlife_spawner";
 
 struct C2sHandler;
@@ -102,6 +103,11 @@ impl Hooks for PokeBeastsMod {
         r.register_key_mapping(
             KeyRegistration::new(KEY_SWAP, "key.keyboard.x")
                 .label("key.poke_beasts.quick_swap")
+                .context(KeyConflictContext::InGame),
+        );
+        r.register_key_mapping(
+            KeyRegistration::new(KEY_MAP, "key.keyboard.n")
+                .label("key.poke_beasts.world_map")
                 .context(KeyConflictContext::InGame),
         );
 
@@ -578,5 +584,60 @@ mod tests {
         for offer in &SHOP_OFFERS {
             assert!(offer.cost_count > 0 && offer.give_count > 0);
         }
+    }
+
+    #[test]
+    fn v34_traits_ivs_lv30_evolutions_and_world_map() {
+        use crate::model::{BeastEntry, EVOLUTION_LEVEL};
+        use crate::net::{decode_world_map, encode_world_map, MapBlip, WorldMapPacket};
+        use crate::species::{BeastTrait, Nature, SPECIES};
+
+        // All 82 species have non-empty unique Lv.30 evolution names and evolve cleanly at Lv.30!
+        for sp in SPECIES {
+            let evo_name = sp.evolved_name();
+            assert!(!evo_name.is_empty() && evo_name != sp.name, "bad evo name for {}", sp.id);
+        }
+        let lion = crate::species::find_species("poke_beasts:lion").unwrap();
+        let mut entry = BeastEntry::from_species_rolled(
+            lion,
+            40.0,
+            29,
+            false,
+            Nature::Brave,
+            String::new(),
+            BeastTrait::ElementalFury,
+            [15, 14, 12, 13],
+        );
+        assert!(!entry.evolved);
+        assert_eq!(entry.iv_grade(), "S+");
+        let hp_before = entry.max_hp;
+        entry.level = EVOLUTION_LEVEL;
+        let evo = entry.check_evolution();
+        assert_eq!(evo.as_deref(), Some("León Emperador Solar"));
+        assert!(entry.evolved);
+        assert!(entry.max_hp > hp_before * 1.25);
+
+        // Save-file roundtrip preserves trait, IVs and evolved state
+        let line = entry.serialize_line();
+        let back = BeastEntry::parse_line(&line).expect("parse v34 line");
+        assert_eq!(back.trait_kind, BeastTrait::ElementalFury);
+        assert_eq!([back.iv_hp, back.iv_atk, back.iv_def, back.iv_spd], [15, 14, 12, 13]);
+        assert!(back.evolved);
+
+        // WorldMapPacket wire roundtrip
+        let map = WorldMapPacket {
+            player_x: 120,
+            player_y: 68,
+            player_z: -45,
+            player_yaw: 90.0,
+            blips: vec![MapBlip {
+                x: 145,
+                y: 64,
+                z: -30,
+                kind: 2,
+                name: "Dragón de Cristal".into(),
+            }],
+        };
+        assert_eq!(decode_world_map(&encode_world_map(&map)).unwrap(), map);
     }
 }

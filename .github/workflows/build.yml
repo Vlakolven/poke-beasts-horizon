@@ -94,7 +94,7 @@ jobs:
       - name: Run Rust unit tests
         run: cargo test
 
-      - name: Upload poke_beasts.hmod, PokeSky_Lite.hshader and PokeBeasts_UI_Theme.zip artifacts
+      - name: Upload poke_beasts.hmod, PokeSky_Lite.hshader and 4 themed Vanilla UI packs
         uses: actions/upload-artifact@v4
         with:
           name: poke-beasts-v3-bundle
@@ -102,6 +102,10 @@ jobs:
             target/horizon-mod/poke_beasts.hmod
             target/PokeSky_Lite.hshader
             target/PokeBeasts_UI_Theme.zip
+            target/PokeBeasts_UI_Cyber.zip
+            target/PokeBeasts_UI_Hyrule.zip
+            target/PokeBeasts_UI_PokeLab.zip
+            target/PokeBeasts_UI_Sakura.zip
 
       - name: Publish GitHub Release on tag
         if: startsWith(github.ref, 'refs/tags/v')
@@ -110,4 +114,7 @@ jobs:
           files: |
             target/horizon-mod/poke_beasts.hmod
             target/PokeSky_Lite.hshader
-            target/PokeBeasts_UI_Theme.zip
+            target/PokeBeasts_UI_Cyber.zip
+            target/PokeBeasts_UI_Hyrule.zip
+            target/PokeBeasts_UI_PokeLab.zip
+            target/PokeBeasts_UI_Sakura.zip

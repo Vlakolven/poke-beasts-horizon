@@ -25,17 +25,17 @@ use crate::model::{
 use crate::net::{
     decode_mount_input, encode_attack_anim, encode_capture_cinematic, encode_nearby_bars,
     encode_nightfall, encode_sound_hint, encode_sync_full, encode_toast, encode_vs_banner,
-    get_str, AttackAnimPacket, BarRelation, CaptureCinematicPacket, NearbyBarInfo,
-    NightfallPacket, PeerSummary, SyncFullPacket, VsBannerPacket, MFLAG_BACK, MFLAG_FWD,
-    MFLAG_JUMP, MFLAG_LEFT, MFLAG_RIGHT, MFLAG_SPRINT, OP_ACCEPT_DUEL,
+    encode_world_map, get_str, AttackAnimPacket, BarRelation, CaptureCinematicPacket, MapBlip,
+    NearbyBarInfo, NightfallPacket, PeerSummary, SyncFullPacket, VsBannerPacket, WorldMapPacket,
+    MFLAG_BACK, MFLAG_FWD, MFLAG_JUMP, MFLAG_LEFT, MFLAG_RIGHT, MFLAG_SPRINT, OP_ACCEPT_DUEL,
     OP_ACCEPT_TRADE, OP_ATTACK_LOOK, OP_CHALLENGE_DUEL, OP_DECLINE_DUEL, OP_DECLINE_TRADE,
     OP_HEAL_MACHINE_START, OP_MOUNT_INPUT, OP_MOVE_FROM_PC, OP_MOVE_TO_PC, OP_PROPOSE_TRADE,
-    OP_RELEASE, OP_RENAME_BEAST, OP_REQUEST_SYNC, OP_SET_ORDER, OP_SHOP_BUY, OP_SWAP_PARTY,
-    OP_TAG_SWAP, OP_TOGGLE_DEPLOY, OP_TOGGLE_MOUNT, OP_USE_SPECIAL, PAYLOAD_S2C,
+    OP_RELEASE, OP_RENAME_BEAST, OP_REQUEST_MAP, OP_REQUEST_SYNC, OP_SET_ORDER, OP_SHOP_BUY,
+    OP_SWAP_PARTY, OP_TAG_SWAP, OP_TOGGLE_DEPLOY, OP_TOGGLE_MOUNT, OP_USE_SPECIAL, PAYLOAD_S2C,
     S2C_HEAL_PROGRESS, S2C_OPEN_HEAL_MACHINE, S2C_OPEN_SHOP,
 };
 use crate::species::{
-    compute_catch_chance, element_of, find_species, is_hostile_mob, MountKind, Nature,
+    compute_catch_chance, element_of, find_species, is_hostile_mob, BeastTrait, MountKind, Nature,
     SpecialAbility, StatusKind,
 };
 
@@ -1317,10 +1317,28 @@ fn process_pending_captures(host: &mut dyn ServerHost) {
             .map(|n| extract_variant_string(&n))
             .unwrap_or_default();
         let cur_hp = LivingRef::new(cap.target).health(host).unwrap_or(info.base_hp);
-        // Wild Alpha Bosses have boosted Shiny chance (35%) and keep high level!
+        // Roll random Nature, random Passive Trait & random Individual Values (IVs 0..=15)!
+        let (trait_roll, ivs) = {
+            let mut st = state().lock().unwrap();
+            let tr = (next_rand(&mut st) % 8) as u8;
+            let iv0 = (next_rand(&mut st) % 16) as u8;
+            let iv1 = (next_rand(&mut st) % 16) as u8;
+            let iv2 = (next_rand(&mut st) % 16) as u8;
+            let iv3 = (next_rand(&mut st) % 16) as u8;
+            (tr, [iv0, iv1, iv2, iv3])
+        };
         let shiny = shiny_roll < if was_boss { 0.35 } else { shiny_cfg };
         let nature = Nature::from_u8(nat_roll);
-        let mut entry = BeastEntry::from_species(info, cur_hp, wild_lv.min(35), shiny, nature, variant);
+        let mut entry = BeastEntry::from_species_rolled(
+            info,
+            cur_hp,
+            wild_lv.min(35),
+            shiny,
+            nature,
+            variant,
+            BeastTrait::from_u8(trait_roll),
+            ivs,
+        );
         if cap.ball_kind == 1 || cap.ball_kind == 2 {
             entry.hp = entry.max_hp;
         }
@@ -1576,15 +1594,24 @@ pub fn deploy_or_recall(host: &mut dyn ServerHost, player: PlayerRef, slot: usiz
     let mob = MobRef::new(spawned);
     let living = LivingRef::new(spawned);
     let _ = mob.set_persistence_required(host);
+    // CRITICAL: Pause vanilla hostile/neutral AI on ALL captured beasts (dragons, monsters & vanilla animals!)
+    // so they NEVER target or attack their owner or allied players — our custom AI steers them 100% safely!
+    let _ = mob.set_target(host, None);
+    let _ = mob.set_brain_target(host, None);
+    let _ = mob.set_ai_paused(host, true);
+    let _ = mob.set_no_ai(host, false);
 
-    // Apply real level-scaled max health & Alpha/Legendary physical scale!
+    // Apply real level-scaled max health & Alpha/Evolved/Legendary physical scale!
     let eff_max_hp = (beast.max_hp * buffs.hp_mult).clamp(8.0, 600.0);
     let _ = living.set_attribute_base(host, "minecraft:max_health", f64::from(eff_max_hp));
-    let scale_val = match beast.rank() {
+    let mut scale_val = match beast.rank() {
         2 => 1.30,
         1 => 1.15,
         _ => 1.0,
     };
+    if beast.evolved {
+        scale_val = (scale_val * 1.15).min(1.48);
+    }
     let _ = living.set_attribute_base(host, "minecraft:scale", scale_val);
     let scaled_hp = (beast.hp * buffs.hp_mult).clamp(1.0, eff_max_hp);
     let _ = living.set_health(host, scaled_hp);
@@ -1691,11 +1718,28 @@ fn trigger_special_ability(
         .map(|sp| sp.moveset()[ability_idx.min(3)])
         .unwrap_or_else(|| beast.ability());
     let cd_ticks = ((ability.cooldown_ticks() as f32) * buffs.cd_mult).max(40.0) as u64;
-    let power = beast.atk * 1.85 * buffs.dmg_mult * buffs.ability_mult
+    let power = beast.atk * 1.85 * buffs.dmg_mult * buffs.ability_mult * beast.trait_kind.ability_mult()
         * if beast.nature == Nature::Fierce { 1.10 } else { 1.0 };
 
-    // Broadcast 3D attack animation to nearby players!
-    broadcast_attack_anim(host, b_pos, ent_id, ability.anim_kind(), 14);
+    // Broadcast high-visibility 3D attack animation (18 ticks!) + dramatic elemental shockwave ring!
+    broadcast_attack_anim(host, b_pos, ent_id, ability.anim_kind(), 18);
+    let ring_p = match ability.anim_kind() {
+        0 => keys.p_crit,
+        1 => keys.p_end_rod,
+        2 => keys.p_cloud,
+        _ => match elem {
+            crate::species::Element::Fire => keys.p_flame,
+            crate::species::Element::Ice => keys.p_snow,
+            crate::species::Element::Shadow => keys.p_witch,
+            _ => keys.p_end_rod,
+        },
+    };
+    for step in 0..12 {
+        let ang = (step as f64) * (std::f64::consts::TAU / 12.0);
+        let rx = b_pos[0] + ang.cos() * 2.4;
+        let rz = b_pos[2] + ang.sin() * 2.4;
+        let _ = level.send_particles(host, &ParticleOptions::simple(ring_p), None, [rx, b_pos[1] + 0.9, rz], [0.15, 0.45, 0.15], 0.08, 4);
+    }
 
     // Set cooldown immediately
     {
@@ -1878,7 +1922,10 @@ fn toggle_mount(host: &mut dyn ServerHost, player: PlayerRef, slot: usize) {
         let _ = p_ent.stop_riding(host);
         if was_ours {
             let m = MobRef::new(veh);
-            let _ = m.set_ai_paused(host, false);
+            // Keep vanilla AI paused after dismount so dragons/monsters never attack owner!
+            let _ = m.set_target(host, None);
+            let _ = m.set_brain_target(host, None);
+            let _ = m.set_ai_paused(host, true);
             let _ = m.set_no_ai(host, false);
             let _ = veh.set_no_gravity(host, false);
             let _ = player.action_bar(host, Text::literal("§bTe bajaste de tu compañero."));
@@ -2705,6 +2752,9 @@ pub fn handle_c2s_payload(host: &mut dyn ServerHost, player: PlayerRef, data: &[
                 handle_shop_buy(host, player, usize::from(offer_idx));
             }
         }
+        OP_REQUEST_MAP => {
+            send_world_map(host, player);
+        }
         _ => {}
     }
 }
@@ -2902,40 +2952,68 @@ fn award_xp_to_slot(
     let cfg = ensure_config_loaded(host);
     let xp = ((base_xp as f32) * buffs.xp_mult * cfg.xp_multiplier).round().max(1.0) as u32;
 
-    let (leveled, new_lv, bname, max_hp, rank, shiny, snap) = {
+    let (leveled, evolved_name, new_lv, bname, max_hp, rank, shiny, evolved, snap) = {
         let mut st = state().lock().unwrap();
         let party = st.parties.entry(uuid).or_default();
         if let Some(b) = party.get_mut(slot) {
-            let lv = b.add_xp(xp);
-            (lv, b.level, b.name.clone(), b.max_hp, b.rank(), b.shiny, party.clone())
+            let bonus_xp = ((xp as f32) * b.trait_kind.xp_mult()).round().max(1.0) as u32;
+            let lv = b.add_xp(bonus_xp);
+            let evo = b.check_evolution();
+            (lv, evo, b.level, b.name.clone(), b.max_hp, b.rank(), b.shiny, b.evolved, party.clone())
         } else {
             return;
         }
     };
     save_list_disk(host, party_path(uuid), &snap);
-    if leveled {
+    if leveled || evolved_name.is_some() {
         if let Some(ent) = ent_opt {
             let liv = LivingRef::new(ent);
             let eff_max = (max_hp * buffs.hp_mult).clamp(8.0, 600.0);
             let _ = liv.set_attribute_base(host, "minecraft:max_health", f64::from(eff_max));
-            let sc = match rank {
+            if evolved_name.is_some() {
+                let _ = liv.set_health(host, eff_max);
+            }
+            let mut sc = match rank {
                 2 => 1.30,
                 1 => 1.15,
                 _ => 1.0,
             };
+            if evolved {
+                sc = (sc * 1.15).min(1.48);
+            }
             let _ = liv.set_attribute_base(host, "minecraft:scale", sc);
-            let star = if shiny { "§6★ " } else { "" };
+            let star = if shiny || evolved { "§6★ " } else { "" };
             let _ = ent.set_custom_name(host, Some(Text::literal(format!("{star}§b{bname} §7Nv.{new_lv}"))));
+            if evolved_name.is_some()
+                && let Some(keys) = KEYS.get().copied()
+                && let Some(lvl) = ent.level(host)
+                && let Some(ep) = ent.position(host)
+            {
+                let _ = lvl.send_particles(host, &ParticleOptions::simple(keys.p_end_rod), None, [ep[0], ep[1] + 1.2, ep[2]], [1.2, 1.4, 1.2], 0.14, 48);
+                let _ = lvl.send_particles(host, &ParticleOptions::simple(keys.p_happy), None, [ep[0], ep[1] + 1.2, ep[2]], [1.0, 1.0, 1.0], 0.10, 32);
+            }
         }
-        let _ = player.play_sound(host, "minecraft:entity.player.levelup", SoundSource::Players, 0.9, 1.3);
-        let subtitle = if new_lv == 20 {
-            "¡ASCENDIÓ A RANGO ALFA! (+Tamaño y Stats)"
-        } else if new_lv == 35 {
-            "¡ASCENDIÓ A RANGO LEGENDARIO!"
+        if let Some(evo) = evolved_name {
+            send_sound_hint(host, player, "poke_beasts:fx.capture_success", 1.0, 1.0);
+            let _ = player.play_sound(host, "minecraft:ui.toast.challenge_complete", SoundSource::Players, 0.9, 1.1);
+            send_toast(
+                host,
+                player,
+                0xFFFF_D700,
+                &format!("★ ¡EVOLUCIÓN NIVEL 30! → {evo}"),
+                "+30% Vida · +28% Ataque · +Tamaño",
+            );
         } else {
-            "Stats y vida máxima aumentados"
-        };
-        send_toast(host, player, 0xFFFA_CC15, &format!("★ ¡{bname} subió a Nv.{new_lv}!"), subtitle);
+            let _ = player.play_sound(host, "minecraft:entity.player.levelup", SoundSource::Players, 0.9, 1.3);
+            let subtitle = if new_lv == 20 {
+                "¡ASCENDIÓ A RANGO ALFA! (+Tamaño y Stats)"
+            } else if new_lv == 35 {
+                "¡ASCENDIÓ A RANGO LEGENDARIO!"
+            } else {
+                "Stats y vida máxima aumentados"
+            };
+            send_toast(host, player, 0xFFFA_CC15, &format!("★ ¡{bname} subió a Nv.{new_lv}!"), subtitle);
+        }
     }
     sync_player(host, player);
 }
@@ -3423,22 +3501,24 @@ pub fn on_level_tick_post(host: &mut dyn ServerHost, level: LevelRef) {
 
     // 1) Compute average/max beast level of online players for wild monster scaling!
     let online_players = host.players().server_players();
-    // Dynamic handheld glow for Astral Staff (feeds PokeSky Lite [[particle_lights]] in real time!)
-    for &p in &online_players {
-        let p_ent = p.entity();
-        if p_ent.level(host) != Some(level) {
-            continue;
-        }
-        let pliv = LivingRef::new(p_ent);
-        let holding_staff = pliv.hand_item(host, Hand::Main).is_some_and(|s| s.item() == keys.astral_staff)
-            || pliv.hand_item(host, Hand::Off).is_some_and(|s| s.item() == keys.astral_staff);
-        if holding_staff
-            && let Some(eye) = p_ent.eye_position(host)
-            && let Some(rot) = p_ent.rotation(host)
-        {
-            let dir = look_direction(rot[0], rot[1]);
-            let pt = [eye[0] + dir[0] * 0.85, eye[1] - 0.15 + dir[1] * 0.55, eye[2] + dir[2] * 0.85];
-            let _ = level.send_particles(host, &ParticleOptions::simple(keys.p_end_rod), None, pt, [0.05, 0.05, 0.05], 0.0, 1);
+    // Dynamic handheld glow for Astral Staff (steady, low-rate particle so light never jiggles!)
+    if now.is_multiple_of(8) {
+        for &p in &online_players {
+            let p_ent = p.entity();
+            if p_ent.level(host) != Some(level) {
+                continue;
+            }
+            let pliv = LivingRef::new(p_ent);
+            let holding_staff = pliv.hand_item(host, Hand::Main).is_some_and(|s| s.item() == keys.astral_staff)
+                || pliv.hand_item(host, Hand::Off).is_some_and(|s| s.item() == keys.astral_staff);
+            if holding_staff
+                && let Some(eye) = p_ent.eye_position(host)
+                && let Some(rot) = p_ent.rotation(host)
+            {
+                let dir = look_direction(rot[0], rot[1]);
+                let pt = [eye[0] + dir[0] * 0.45, eye[1] - 0.12 + dir[1] * 0.35, eye[2] + dir[2] * 0.45];
+                let _ = level.send_particles(host, &ParticleOptions::simple(keys.p_end_rod), None, pt, [0.0, 0.0, 0.0], 0.0, 1);
+            }
         }
     }
     let max_party_lv: u16 = {
@@ -3603,14 +3683,18 @@ pub fn on_level_tick_post(host: &mut dyn ServerHost, level: LevelRef) {
             let d2 = dist_sq(b_pos, t_pos);
             let sp = find_species(&beast.kind);
             let is_ranged = sp.is_some_and(|s| s.is_ranged);
-            let reach_sq = if is_ranged { 110.0 } else { 8.5 };
-            let move_spd = 1.35 * f64::from(buffs.speed_mult * beast.nature.speed_mult());
+            let reach_sq = if is_ranged { 110.0 } else { 9.5 };
+            let move_spd = 0.34 * f64::from(buffs.speed_mult * beast.nature.speed_mult() * beast.trait_kind.speed_mult());
 
-            let _ = mob.look_at(host, [t_pos[0], t_pos[1] + 0.9, t_pos[2]]);
+            // Keep vanilla hostile AI paused so captured dragons/monsters NEVER attack owner!
+            let _ = mob.set_target(host, None);
+            let _ = mob.set_brain_target(host, None);
+            let _ = mob.set_ai_paused(host, true);
             if !is_ranged || d2 > 64.0 {
-                let _ = mob.move_to(host, t_pos, move_spd);
+                steer_companion_toward(host, act.entity, b_lvl, b_pos, t_pos, move_spd, beast.mount_kind());
+            } else {
+                face_companion_toward(host, act.entity, b_pos, t_pos);
             }
-            let _ = mob.set_target(host, Some(LivingRef::new(tgt)));
 
             if d2 <= reach_sq && act.attack_cd == 0 {
                 let def_el = tgt
@@ -3627,7 +3711,7 @@ pub fn on_level_tick_post(host: &mut dyn ServerHost, level: LevelRef) {
                 };
                 let dmg = beast.atk * buffs.dmg_mult * el_mult * mark_mult;
                 let _ = tgt.hurt(host, "minecraft:mob_attack", dmg, Some(act.entity), Some(owner_ent));
-                broadcast_attack_anim(host, b_pos, act.entity.id(), beast.ability().anim_kind(), 10);
+                broadcast_attack_anim(host, b_pos, act.entity.id(), beast.ability().anim_kind(), 14);
 
                 // Visible elemental effectiveness callout + sound cue!
                 if el_mult > 1.2 {
@@ -3689,17 +3773,31 @@ pub fn on_level_tick_post(host: &mut dyn ServerHost, level: LevelRef) {
                 }
             }
         } else if beast.order != BeastOrder::Stay {
-            // Follow owner closely (no lava rescue — purely standard distance follow!)
+            // Keep vanilla AI paused & smoothly steer toward owner (100% owner-safe for all 82 species!)
+            let _ = mob.set_target(host, None);
+            let _ = mob.set_brain_target(host, None);
+            let _ = mob.set_ai_paused(host, true);
             if let Some(op) = owner_ent.position(host) {
                 let d2 = dist_sq(b_pos, op);
                 if d2 > 625.0 {
-                    let _ = act.entity.teleport_to(host, [op[0] + 1.5, op[1] + 0.2, op[2] + 1.5], None);
-                } else if d2 > 14.0 {
-                    let _ = mob.move_to(host, op, 1.25 * f64::from(buffs.speed_mult));
+                    let _ = act.entity.teleport_to(host, [op[0] + 1.8, op[1] + 0.3, op[2] + 1.8], None);
+                } else if d2 > 11.0 {
+                    let follow_spd = 0.31 * f64::from(buffs.speed_mult * beast.trait_kind.speed_mult());
+                    steer_companion_toward(host, act.entity, b_lvl, b_pos, op, follow_spd, beast.mount_kind());
+                } else {
+                    face_companion_toward(host, act.entity, b_pos, op);
                 }
             }
         } else {
-            let _ = mob.stop(host);
+            let _ = mob.set_target(host, None);
+            let _ = mob.set_brain_target(host, None);
+            let _ = mob.set_ai_paused(host, true);
+            let _ = act.entity.set_velocity(host, [0.0, -0.08, 0.0]);
+        }
+
+        // Passive Regenerator trait: heals +2 HP every 4 seconds while deployed!
+        if beast.trait_kind == BeastTrait::Regenerator && now.is_multiple_of(80) {
+            let _ = LivingRef::new(act.entity).heal(host, 2.0);
         }
 
         if let Some(entry) = state().lock().unwrap().active.get_mut(&eid) {
@@ -3933,6 +4031,10 @@ pub fn on_level_tick_post(host: &mut dyn ServerHost, level: LevelRef) {
                 .map(|s| s.name.to_owned())
                 .unwrap_or_else(|| kind_str.strip_prefix("minecraft:").unwrap_or(&kind_str).to_owned());
 
+            // Wild (uncaptured) animals & monsters: ONLY show floating HP bar when VERY close (<= 7.5 blocks)!
+            if dist_sq(p_pos, epos) > 56.25 {
+                continue;
+            }
             let status_mask = state()
                 .lock()
                 .unwrap()
@@ -4506,4 +4608,174 @@ pub fn on_interact_camp_npc(
         return true;
     }
     false
+}
+
+// =========================================================================
+// v3.4.0: 100% Owner-Safe Companion Steering + Global World Radar Map
+// =========================================================================
+
+fn face_companion_toward(host: &mut dyn ServerHost, ent: EntityRef, from: [f64; 3], to: [f64; 3]) {
+    let dx = to[0] - from[0];
+    let dz = to[2] - from[2];
+    if dx * dx + dz * dz > 0.01 {
+        let yaw = ((-dx).atan2(dz).to_degrees()) as f32;
+        let _ = ent.set_rotation(host, yaw, 0.0);
+        let _ = ent.set_head_yaw(host, yaw);
+    }
+}
+
+fn steer_companion_toward(
+    host: &mut dyn ServerHost,
+    ent: EntityRef,
+    level: LevelRef,
+    from: [f64; 3],
+    to: [f64; 3],
+    speed: f64,
+    mount_kind: MountKind,
+) {
+    let dx = to[0] - from[0];
+    let dy = to[1] - from[1];
+    let dz = to[2] - from[2];
+    let horiz = (dx * dx + dz * dz).sqrt().max(0.001);
+    let nx = dx / horiz;
+    let nz = dz / horiz;
+    let spd = speed.clamp(0.18, 0.58);
+
+    face_companion_toward(host, ent, from, to);
+
+    let vy = match mount_kind {
+        MountKind::Flying => {
+            let _ = ent.set_no_gravity(host, true);
+            ((dy + 1.2) * 0.16).clamp(-0.26, 0.34)
+        }
+        MountKind::Aquatic => {
+            let _ = ent.set_no_gravity(host, false);
+            (dy * 0.14).clamp(-0.22, 0.28)
+        }
+        _ => {
+            let _ = ent.set_no_gravity(host, false);
+            // Smooth 1-block step-up when encountering a solid block ahead
+            let ax = (from[0] + nx * 0.95).floor() as i32;
+            let ay = from[1].floor() as i32;
+            let az = (from[2] + nz * 0.95).floor() as i32;
+            let blocked_front = level
+                .block_state(host, [ax, ay, az])
+                .is_some_and(|s| !is_replaceable_air(&s.block().id(host)));
+            if blocked_front || dy > 0.85 {
+                0.38
+            } else {
+                -0.12
+            }
+        }
+    };
+    let _ = ent.set_velocity(host, [nx * spd, vy, nz * spd]);
+}
+
+fn send_world_map(host: &mut dyn ServerHost, player: PlayerRef) {
+    ensure_camps_loaded(host);
+    let p_ent = player.entity();
+    let Some(ppos) = p_ent.position(host) else { return };
+    let Some(plvl) = p_ent.level(host) else { return };
+    let yaw = p_ent.rotation(host).map_or(0.0, |r| r[0]);
+    let px = ppos[0].floor() as i32;
+    let py = ppos[1].floor() as i16;
+    let pz = ppos[2].floor() as i32;
+
+    let mut blips: Vec<(f64, MapBlip)> = Vec::new();
+    let (camps, active_ids, wild_bosses): (Vec<[i32; 3]>, HashSet<u32>, HashSet<u32>) = {
+        let st = state().lock().unwrap();
+        let bosses = st
+            .wild_mobs
+            .iter()
+            .filter(|(_, m)| m.is_boss)
+            .map(|(&id, _)| id)
+            .collect();
+        (st.camp_centers.clone(), st.active.keys().copied().collect(), bosses)
+    };
+
+    for c in camps {
+        let d2 = f64::from(c[0] - px).powi(2) + f64::from(c[2] - pz).powi(2);
+        if d2 <= 256.0 * 256.0 {
+            blips.push((
+                d2,
+                MapBlip {
+                    x: c[0],
+                    y: c[1] as i16,
+                    z: c[2],
+                    kind: 3, // Trainer Camp
+                    name: "Campamento".to_owned(),
+                },
+            ));
+        }
+    }
+
+    let min = [ppos[0] - 128.0, -64.0, ppos[2] - 128.0];
+    let max = [ppos[0] + 128.0, 320.0, ppos[2] + 128.0];
+    if let Some(nearby) = plvl.entities_in(host, min, max) {
+        for e in nearby {
+            if e.id() == p_ent.id() || !LivingRef::new(e).alive(host).unwrap_or(false) {
+                continue;
+            }
+            let Some(ep) = e.position(host) else { continue };
+            let Some(kk) = e.kind(host) else { continue };
+            let kid = kk.id(host);
+            if kid == "minecraft:player" {
+                continue;
+            }
+            let sp = find_species(&kid);
+            let hostile = is_hostile_mob(&kid);
+            if sp.is_none() && !hostile {
+                continue;
+            }
+            let b_kind = if active_ids.contains(&e.id()) {
+                4u8
+            } else if wild_bosses.contains(&e.id()) || sp.is_some_and(crate::species::SpeciesInfo::is_rare) {
+                2u8
+            } else if hostile {
+                1u8
+            } else {
+                0u8
+            };
+            let name = sp
+                .map(|s| s.name.to_owned())
+                .unwrap_or_else(|| kid.strip_prefix("minecraft:").unwrap_or(&kid).to_owned());
+            let d2 = dist_sq(ppos, ep);
+            blips.push((
+                d2,
+                MapBlip {
+                    x: ep[0].floor() as i32,
+                    y: ep[1].floor() as i16,
+                    z: ep[2].floor() as i32,
+                    kind: b_kind,
+                    name,
+                },
+            ));
+        }
+    }
+
+    // Prioritize Camps & Rare/Bosses first, then closest animals/monsters up to 120 blips!
+    blips.sort_by(|a, b| {
+        let prio = |k: u8| match k {
+            3 => 0,
+            2 => 1,
+            4 => 2,
+            _ => 3,
+        };
+        prio(a.1.kind)
+            .cmp(&prio(b.1.kind))
+            .then_with(|| a.0.total_cmp(&b.0))
+    });
+    let out_blips: Vec<MapBlip> = blips.into_iter().take(120).map(|(_, b)| b).collect();
+    let pkt = WorldMapPacket {
+        player_x: px,
+        player_y: py,
+        player_z: pz,
+        player_yaw: yaw,
+        blips: out_blips,
+    };
+    let _ = player.send_payload(
+        host,
+        &PayloadId(PAYLOAD_S2C.into()),
+        PayloadBytes(encode_world_map(&pkt)),
+    );
 }

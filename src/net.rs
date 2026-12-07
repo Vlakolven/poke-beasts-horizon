@@ -1,7 +1,7 @@
 //! Compact binary wire codec for PokeBeasts v3.0 C2S & S2C payloads (`poke_beasts:c2s`, `poke_beasts:s2c`).
 
 use crate::model::{BeastEntry, BeastOrder, TrainerBuffs};
-use crate::species::{Element, Nature};
+use crate::species::{BeastTrait, Element, Nature};
 
 pub const PAYLOAD_C2S: &str = "poke_beasts:c2s";
 pub const PAYLOAD_S2C: &str = "poke_beasts:s2c";
@@ -28,6 +28,7 @@ pub const OP_ACCEPT_DUEL: u8 = 19;     // []
 pub const OP_DECLINE_DUEL: u8 = 20;    // []
 pub const OP_TAG_SWAP: u8 = 21;        // [target_slot] instant combat recall + deploy!
 pub const OP_SHOP_BUY: u8 = 22;        // [offer_idx] buy/sell at Camp Merchant
+pub const OP_REQUEST_MAP: u8 = 23;     // [] request live global world map blips
 
 // Mount input bitflags
 pub const MFLAG_FWD: u8 = 1 << 0;
@@ -50,6 +51,7 @@ pub const S2C_VS_BANNER: u8 = 8;
 pub const S2C_SOUND_HINT: u8 = 9;
 pub const S2C_ATTACK_ANIM: u8 = 10;
 pub const S2C_OPEN_SHOP: u8 = 11;
+pub const S2C_WORLD_MAP: u8 = 12;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
@@ -168,6 +170,26 @@ pub struct AttackAnimPacket {
     pub duration_ticks: u8,
 }
 
+/// Blip category for Global World Map:
+/// 0=Wild Animal, 1=Wild Monster, 2=Rare/Alpha Boss, 3=Trainer Camp, 4=Own Beast
+#[derive(Clone, Debug, PartialEq)]
+pub struct MapBlip {
+    pub x: i32,
+    pub y: i16,
+    pub z: i32,
+    pub kind: u8,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct WorldMapPacket {
+    pub player_x: i32,
+    pub player_y: i16,
+    pub player_z: i32,
+    pub player_yaw: f32,
+    pub blips: Vec<MapBlip>,
+}
+
 // === Low-level binary helpers ===
 pub fn put_str(buf: &mut Vec<u8>, s: &str) {
     let bytes = s.as_bytes();
@@ -264,10 +286,13 @@ fn encode_beast(buf: &mut Vec<u8>, b: &BeastEntry) {
     put_f32(buf, b.max_hp);
     put_f32(buf, b.atk);
     put_u8(buf, b.order as u8);
-    let flags = u8::from(b.active) | (u8::from(b.shiny) << 1);
+    let flags = u8::from(b.active) | (u8::from(b.shiny) << 1) | (u8::from(b.evolved) << 2);
     put_u8(buf, flags);
     put_u8(buf, b.nature as u8);
     put_str(buf, &b.variant);
+    put_u8(buf, b.trait_kind as u8);
+    put_u8(buf, (b.iv_hp.min(15)) | ((b.iv_atk.min(15)) << 4));
+    put_u8(buf, (b.iv_def.min(15)) | ((b.iv_spd.min(15)) << 4));
 }
 
 fn decode_beast(data: &[u8], i: &mut usize) -> Option<BeastEntry> {
@@ -282,8 +307,12 @@ fn decode_beast(data: &[u8], i: &mut usize) -> Option<BeastEntry> {
     let flags = get_u8(data, i)?;
     let active = (flags & 1) != 0;
     let shiny = (flags & 2) != 0;
+    let evolved = (flags & 4) != 0;
     let nature = Nature::from_u8(get_u8(data, i)?);
     let variant = get_str(data, i)?;
+    let trait_kind = BeastTrait::from_u8(get_u8(data, i)?);
+    let iv1 = get_u8(data, i)?;
+    let iv2 = get_u8(data, i)?;
     Some(BeastEntry {
         kind,
         name,
@@ -297,6 +326,12 @@ fn decode_beast(data: &[u8], i: &mut usize) -> Option<BeastEntry> {
         shiny,
         nature,
         variant,
+        trait_kind,
+        iv_hp: iv1 & 0x0F,
+        iv_atk: (iv1 >> 4) & 0x0F,
+        iv_def: iv2 & 0x0F,
+        iv_spd: (iv2 >> 4) & 0x0F,
+        evolved,
     })
 }
 
@@ -652,5 +687,48 @@ pub fn decode_attack_anim(data: &[u8]) -> Option<AttackAnimPacket> {
         entity_id,
         anim_kind,
         duration_ticks,
+    })
+}
+
+pub fn encode_world_map(pkt: &WorldMapPacket) -> Vec<u8> {
+    let mut buf = Vec::with_capacity(64 + pkt.blips.len() * 24);
+    put_u8(&mut buf, S2C_WORLD_MAP);
+    put_u32(&mut buf, pkt.player_x as u32);
+    put_u16(&mut buf, pkt.player_y as u16);
+    put_u32(&mut buf, pkt.player_z as u32);
+    put_f32(&mut buf, pkt.player_yaw);
+    put_u8(&mut buf, pkt.blips.len().min(120) as u8);
+    for b in pkt.blips.iter().take(120) {
+        put_u32(&mut buf, b.x as u32);
+        put_u16(&mut buf, b.y as u16);
+        put_u32(&mut buf, b.z as u32);
+        put_u8(&mut buf, b.kind);
+        put_str(&mut buf, &b.name);
+    }
+    buf
+}
+
+pub fn decode_world_map(data: &[u8]) -> Option<WorldMapPacket> {
+    let mut i = 1;
+    let player_x = get_u32(data, &mut i)? as i32;
+    let player_y = get_u16(data, &mut i)? as i16;
+    let player_z = get_u32(data, &mut i)? as i32;
+    let player_yaw = get_f32(data, &mut i)?;
+    let count = usize::from(get_u8(data, &mut i)?);
+    let mut blips = Vec::with_capacity(count);
+    for _ in 0..count {
+        let x = get_u32(data, &mut i)? as i32;
+        let y = get_u16(data, &mut i)? as i16;
+        let z = get_u32(data, &mut i)? as i32;
+        let kind = get_u8(data, &mut i)?;
+        let name = get_str(data, &mut i)?;
+        blips.push(MapBlip { x, y, z, kind, name });
+    }
+    Some(WorldMapPacket {
+        player_x,
+        player_y,
+        player_z,
+        player_yaw,
+        blips,
     })
 }

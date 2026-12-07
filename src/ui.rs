@@ -4,28 +4,38 @@
 //! Nearby Rare/Boss Radar, and 3D Cinematics (Capture, Nightfall Heroic/Scared, Duel VS)!
 
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use mod_api::{
-    CameraPoseEvent, ClientHost, Corner, CrosshairTarget, DrawContext, GuiEntity, GuiEntityLook,
-    GuiEntityView, ItemKey, PayloadBytes, PayloadId, SoundPlay,
+    CameraPoseEvent, ClientHost, ConfigPath, Corner, CrosshairTarget, DrawContext, GuiEntity,
+    GuiEntityLook, GuiEntityView, Host, ItemKey, PayloadBytes, PayloadId, SoundPlay,
 };
 
-use crate::model::{BeastEntry, BeastOrder, TrainerBuffs, MAX_PARTY, MAX_PC};
+use crate::model::{BeastEntry, BeastOrder, TrainerBuffs, EVOLUTION_LEVEL, MAX_PARTY, MAX_PC};
 use crate::net::{
     decode_attack_anim, decode_capture_cinematic, decode_nearby_bars, decode_nightfall,
-    decode_sound_hint, decode_sync_full, decode_toast, decode_vs_banner, encode_mount_input,
-    encode_rename, BarRelation, CaptureCinematicPacket, NearbyBarInfo, NightfallPacket,
-    VsBannerPacket, MFLAG_BACK, MFLAG_FWD, MFLAG_JUMP, MFLAG_LEFT, MFLAG_RIGHT, MFLAG_SNEAK,
-    MFLAG_SPRINT, OP_ACCEPT_DUEL, OP_ACCEPT_TRADE, OP_ATTACK_LOOK, OP_CHALLENGE_DUEL,
-    OP_DECLINE_DUEL, OP_DECLINE_TRADE, OP_HEAL_MACHINE_START, OP_MOVE_FROM_PC, OP_MOVE_TO_PC,
-    OP_PROPOSE_TRADE, OP_RELEASE, OP_REQUEST_SYNC, OP_SET_ORDER, OP_SHOP_BUY, OP_SWAP_PARTY,
-    OP_TAG_SWAP, OP_TOGGLE_DEPLOY, OP_TOGGLE_MOUNT, OP_USE_SPECIAL, PAYLOAD_C2S, S2C_ATTACK_ANIM,
-    S2C_CAPTURE_CINEMATIC, S2C_HEAL_PROGRESS, S2C_NEARBY_BARS, S2C_NIGHTFALL_CINEMATIC,
-    S2C_OPEN_HEAL_MACHINE, S2C_OPEN_SHOP, S2C_SOUND_HINT, S2C_SYNC_FULL, S2C_TOAST, S2C_VS_BANNER,
+    decode_sound_hint, decode_sync_full, decode_toast, decode_vs_banner, decode_world_map,
+    encode_mount_input, encode_rename, BarRelation, CaptureCinematicPacket, NearbyBarInfo,
+    NightfallPacket, VsBannerPacket, WorldMapPacket, MFLAG_BACK, MFLAG_FWD, MFLAG_JUMP,
+    MFLAG_LEFT, MFLAG_RIGHT, MFLAG_SNEAK, MFLAG_SPRINT, OP_ACCEPT_DUEL, OP_ACCEPT_TRADE,
+    OP_ATTACK_LOOK, OP_CHALLENGE_DUEL, OP_DECLINE_DUEL, OP_DECLINE_TRADE, OP_HEAL_MACHINE_START,
+    OP_MOVE_FROM_PC, OP_MOVE_TO_PC, OP_PROPOSE_TRADE, OP_RELEASE, OP_REQUEST_MAP, OP_REQUEST_SYNC,
+    OP_SET_ORDER, OP_SHOP_BUY, OP_SWAP_PARTY, OP_TAG_SWAP, OP_TOGGLE_DEPLOY, OP_TOGGLE_MOUNT,
+    OP_USE_SPECIAL, PAYLOAD_C2S, S2C_ATTACK_ANIM, S2C_CAPTURE_CINEMATIC, S2C_HEAL_PROGRESS,
+    S2C_NEARBY_BARS, S2C_NIGHTFALL_CINEMATIC, S2C_OPEN_HEAL_MACHINE, S2C_OPEN_SHOP, S2C_SOUND_HINT,
+    S2C_SYNC_FULL, S2C_TOAST, S2C_VS_BANNER, S2C_WORLD_MAP,
 };
 use crate::server::{build_variant_nbt, ModKeys, KEYS, SHOP_OFFERS};
 use crate::species::{find_species, MountKind, StatusKind, SPECIES};
+
+/// Lock-free active UI skin (0=Cyber Neon, 1=Hyrule RPG, 2=PokéLab Tech, 3=Sakura Zen) & scale %.
+static ACTIVE_SKIN: AtomicU8 = AtomicU8::new(0);
+static ACTIVE_SCALE_PCT: AtomicU8 = AtomicU8::new(100);
+
+fn ui_scale() -> f32 {
+    f32::from(ACTIVE_SCALE_PCT.load(Ordering::Relaxed).clamp(75, 130)) / 100.0
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub enum ScreenMode {
@@ -34,7 +44,35 @@ pub enum ScreenMode {
     HealingMachine,
     RadialWheel,
     Shop,
+    WorldMap,
 }
+
+#[derive(Clone, Debug)]
+pub struct MapMarker {
+    pub x: i32,
+    pub y: i16,
+    pub z: i32,
+    pub icon_kind: u8, // 0=Base, 1=Camp, 2=Mine, 3=Fauna, 4=Boss, 5=Star
+    pub label: String,
+}
+
+const MARKER_KINDS: [(&str, &str, u32); 6] = [
+    ("🏠", "Base", 0xFF4A_DE80),
+    ("⛺", "Campamento", 0xFF38_BDF8),
+    ("💎", "Mina/Tesoro", 0xFF22_D3EE),
+    ("🐾", "Fauna Rara", 0xFFFA_CC15),
+    ("☠", "Jefe/Peligro", 0xFFFF_4D61),
+    ("★", "Favorito", 0xFFC0_84FC),
+];
+
+const UI_SKINS: [(&str, &str, &str, u32); 4] = [
+    ("Cyber Neon", "Cristal obsidiana con brillo cian", "Pack: PokeBeasts_UI_Cyber.zip", 0xFF38_BDF8),
+    ("Hyrule Pergamino", "Madera oscura, doble marco dorado RPG", "Pack: PokeBeasts_UI_Hyrule.zip", 0xFFD4_AF37),
+    ("PokéLab Holo", "Paneles claros técnicos y banda carmesí", "Pack: PokeBeasts_UI_PokeLab.zip", 0xFFFF_4D61),
+    ("Sakura Zen", "Cristal ciruela suave y pétalos rosa", "Pack: PokeBeasts_UI_Sakura.zip", 0xFFFF_8CC8),
+];
+
+const UI_SCALE_PRESETS: [u8; 5] = [75, 85, 100, 115, 130];
 
 pub fn set_screen_mode(mode: ScreenMode) {
     let mut cs = state().lock().unwrap();
@@ -98,6 +136,7 @@ pub enum MainTab {
     Bestiary,
     Recipes,
     Guide,
+    Settings,
 }
 
 #[derive(Clone)]
@@ -164,7 +203,17 @@ pub struct ClientState {
     pub tick: u64,
     toast: Option<Toast>,
     pub open_shop_queued: bool,
+    pub open_map_queued: bool,
     pub attack_anims: HashMap<u32, (u8, u64, u64)>,
+    pub prefs_loaded: bool,
+    pub prefs_dirty: bool,
+    pub ui_skin: u8,
+    pub ui_scale_pct: u8,
+    pub world_map: Option<WorldMapPacket>,
+    pub map_zoom: u8,          // 0=1x(128b), 1=2x(64b), 2=3x(32b)
+    pub map_filter_mask: u8,   // bit0=Animals, bit1=Monsters, bit2=Rare/Boss, bit3=Camps, bit4=Markers
+    pub marker_kind_sel: u8,
+    pub markers: Vec<MapMarker>,
 }
 
 impl Default for ClientState {
@@ -211,7 +260,17 @@ impl Default for ClientState {
             tick: 0,
             toast: None,
             open_shop_queued: false,
+            open_map_queued: false,
             attack_anims: HashMap::new(),
+            prefs_loaded: false,
+            prefs_dirty: false,
+            ui_skin: 0,
+            ui_scale_pct: 100,
+            world_map: None,
+            map_zoom: 1,
+            map_filter_mask: 0x1F,
+            marker_kind_sel: 0,
+            markers: Vec::new(),
         }
     }
 }
@@ -334,6 +393,11 @@ pub fn handle_s2c_payload(data: &[u8]) {
             cs.open_shop_queued = true;
             cs.queue_sound("poke_beasts:ui.open", 0.55, 1.05);
         }
+        S2C_WORLD_MAP => {
+            if let Some(pkt) = decode_world_map(data) {
+                cs.world_map = Some(pkt);
+            }
+        }
         S2C_TOAST => {
             if let Some((color, title, subtitle)) = decode_toast(data) {
                 let exp = cs.tick + 76;
@@ -356,12 +420,26 @@ pub fn on_client_tick(host: &mut dyn ClientHost) {
     let mut open_main = false;
     let mut open_heal = false;
     let mut open_shop = false;
+    let mut open_map = false;
     let mut close_now = false;
+    let mut need_load_prefs = false;
+    let mut save_prefs_snap: Option<(u8, u8, Vec<MapMarker>)> = None;
     let riding;
 
     {
         let mut cs = state().lock().unwrap();
         cs.tick = cs.tick.wrapping_add(1);
+        if !cs.prefs_loaded {
+            cs.prefs_loaded = true;
+            need_load_prefs = true;
+        }
+        if cs.prefs_dirty {
+            cs.prefs_dirty = false;
+            save_prefs_snap = Some((cs.ui_skin, cs.ui_scale_pct, cs.markers.clone()));
+        }
+        if cs.screen_mode == ScreenMode::WorldMap && cs.tick.is_multiple_of(20) {
+            send_list.push(vec![OP_REQUEST_MAP]);
+        }
 
         let active_ids: Vec<(u32, [f64; 3])> = cs
             .nearby_bars
@@ -434,6 +512,12 @@ pub fn on_client_tick(host: &mut dyn ClientHost) {
             cs.screen_mode = ScreenMode::Shop;
             open_shop = true;
         }
+        if cs.open_map_queued {
+            cs.open_map_queued = false;
+            cs.screen_mode = ScreenMode::WorldMap;
+            open_map = true;
+            send_list.push(vec![OP_REQUEST_MAP]);
+        }
         if cs.tick.is_multiple_of(40) {
             let now = cs.tick;
             cs.attack_anims.retain(|_, &mut (_, _, end)| now < end);
@@ -452,10 +536,17 @@ pub fn on_client_tick(host: &mut dyn ClientHost) {
         let _ = host.play_local_sound(&sp, 0);
     }
 
+    if need_load_prefs {
+        load_client_prefs(host);
+    }
+    if let Some((sk, sc, mk)) = save_prefs_snap {
+        save_client_prefs(host, sk, sc, &mk);
+    }
+
     if close_now {
         host.mod_screen_close(crate::ID);
     }
-    if open_main || open_heal || open_shop {
+    if open_main || open_heal || open_shop || open_map {
         let _ = host.mod_screen_open(crate::ID);
         send_list.push(vec![OP_REQUEST_SYNC]);
     }
@@ -481,6 +572,12 @@ pub fn on_client_tick(host: &mut dyn ClientHost) {
             set_screen_mode(ScreenMode::RadialWheel);
             let _ = host.mod_screen_open(crate::ID);
             send_list.push(vec![OP_REQUEST_SYNC]);
+        }
+        // Key [N] opens the Global World Map with altitude layers & specialized markers!
+        if host.consume_click(crate::ID, crate::KEY_MAP) {
+            set_screen_mode(ScreenMode::WorldMap);
+            let _ = host.mod_screen_open(crate::ID);
+            send_list.push(vec![OP_REQUEST_MAP]);
         }
         if host.consume_click(crate::ID, crate::KEY_MOUNT) {
             send_list.push(vec![OP_TOGGLE_MOUNT, sel]);
@@ -677,15 +774,87 @@ fn draw_round_box(
     let shadow = [r[0] + 1.0, r[1] + 2.0, r[2], r[3]];
     let _ = draw_nine_slice_48(batch, "poke_beasts:gui/rbox_fill", shadow, rad, 0x5202_050D);
 
-    if !draw_nine_slice_48(batch, "poke_beasts:gui/rbox_fill", r, rad, fill) {
-        batch.fill(r, fill);
-    }
-    // Subtle top-edge obsidian glass highlight strip
-    if r[2] > rad * 2.0 + 4.0 && r[3] > 10.0 {
-        batch.fill([r[0] + rad, r[1] + 1.0, r[2] - rad * 2.0, 1.0], 0x26FF_FFFF);
-    }
-    if let Some(bc) = border {
-        let _ = draw_nine_slice_48(batch, "poke_beasts:gui/rbox_ring", r, rad, bc);
+    let skin = ACTIVE_SKIN.load(Ordering::Relaxed);
+    match skin {
+        1 => {
+            // HYRULE PERGAMINO (Zelda RPG): Warm dark walnut/parchment, ornate double gold frame & 4 corner brass rivets!
+            let h_fill = if fill == COL_SURFACE || fill == COL_SURFACE_HI {
+                0xEC22_180E
+            } else if fill == COL_CARD || fill == COL_CARD_HOV || fill == COL_CARD_SEL {
+                0xE62E_2114
+            } else {
+                fill
+            };
+            batch.fill(r, h_fill);
+            let gold_frame = border.unwrap_or(0xE8D4_AF37);
+            // Outer border
+            batch.fill([r[0], r[1], r[2], 1.2], gold_frame);
+            batch.fill([r[0], r[1] + r[3] - 1.2, r[2], 1.2], gold_frame);
+            batch.fill([r[0], r[1], 1.2, r[3]], gold_frame);
+            batch.fill([r[0] + r[2] - 1.2, r[1], 1.2, r[3]], gold_frame);
+            // Inner ornate hairline + 4 gold corner crests
+            if r[2] > 18.0 && r[3] > 16.0 {
+                batch.fill([r[0] + 2.5, r[1] + 2.5, r[2] - 5.0, 0.8], 0x55F3_D27A);
+                batch.fill([r[0] + 2.5, r[1] + r[3] - 3.3, r[2] - 5.0, 0.8], 0x55F3_D27A);
+                let rv = 0xFFD4_AF37;
+                batch.fill([r[0] + 1.5, r[1] + 1.5, 2.5, 2.5], rv);
+                batch.fill([r[0] + r[2] - 4.0, r[1] + 1.5, 2.5, 2.5], rv);
+                batch.fill([r[0] + 1.5, r[1] + r[3] - 4.0, 2.5, 2.5], rv);
+                batch.fill([r[0] + r[2] - 4.0, r[1] + r[3] - 4.0, 2.5, 2.5], rv);
+            }
+        }
+        2 => {
+            // POKÉLAB HOLO (Sci-Fi Crimson/Platinum Tech): Clean beveled steel-slate + crimson top tech bar!
+            let p_fill = if fill == COL_SURFACE || fill == COL_SURFACE_HI {
+                0xEC1B_2333
+            } else if fill == COL_CARD || fill == COL_CARD_HOV || fill == COL_CARD_SEL {
+                0xE824_2F44
+            } else {
+                fill
+            };
+            batch.fill(r, p_fill);
+            if r[3] > 16.0 {
+                batch.fill([r[0], r[1], r[2], 2.2], 0xFFFF_3B55);
+            }
+            let bc = border.unwrap_or(0xDDE2_E8F0);
+            batch.fill([r[0], r[1] + r[3] - 1.2, r[2], 1.2], bc);
+            batch.fill([r[0], r[1], 1.2, r[3]], bc);
+            batch.fill([r[0] + r[2] - 1.2, r[1], 1.2, r[3]], bc);
+            if r[2] > 24.0 && r[3] > 18.0 {
+                batch.fill([r[0] + r[2] - 10.0, r[1] + 2.5, 8.0, 1.5], 0xCCFF_FFFF);
+            }
+        }
+        3 => {
+            // SAKURA MINIMAL (Pastel Zen Frosted Plum): Ultra-rounded plum glass + rose border + blossom petal dots!
+            let s_fill = if fill == COL_SURFACE || fill == COL_SURFACE_HI {
+                0xE422_1124
+            } else if fill == COL_CARD || fill == COL_CARD_HOV || fill == COL_CARD_SEL {
+                0xE02D_1830
+            } else {
+                fill
+            };
+            if !draw_nine_slice_48(batch, "poke_beasts:gui/rbox_fill", r, rad + 1.5, s_fill) {
+                batch.fill(r, s_fill);
+            }
+            let sb = border.map_or(0xBBFF_9EC9, |c| if c == COL_BORDER { 0xBBFF_9EC9 } else { c });
+            let _ = draw_nine_slice_48(batch, "poke_beasts:gui/rbox_ring", r, rad + 1.5, sb);
+            if r[2] > 28.0 && r[3] > 18.0 {
+                draw_capsule_shape(batch, [r[0] + r[2] - 8.5, r[1] + 3.5, 3.5, 3.5], 0xDDFF_B7D5);
+                draw_capsule_shape(batch, [r[0] + r[2] - 13.5, r[1] + 5.0, 2.5, 2.5], 0xAAFF_D6E8);
+            }
+        }
+        _ => {
+            // CYBER OBSIDIAN (Neon Glass): Sleek rounded dark glass + glossy highlight + neon border!
+            if !draw_nine_slice_48(batch, "poke_beasts:gui/rbox_fill", r, rad, fill) {
+                batch.fill(r, fill);
+            }
+            if r[2] > rad * 2.0 + 4.0 && r[3] > 10.0 {
+                batch.fill([r[0] + rad, r[1] + 1.0, r[2] - rad * 2.0, 1.0], 0x26FF_FFFF);
+            }
+            if let Some(bc) = border {
+                let _ = draw_nine_slice_48(batch, "poke_beasts:gui/rbox_ring", r, rad, bc);
+            }
+        }
     }
 }
 
@@ -959,7 +1128,7 @@ pub fn render_hud_post(host: &dyn ClientHost, batch: &mut dyn DrawContext) {
         };
         batch.text(&ab_label, [tx + 5.0, 67.0], if ab_ready { 0xFF10_1420 } else { 0xFFFF_FFFF }, !ab_ready);
 
-        // Rounded Keybind & Party Dots Pill below card (readable on ANY background!)
+        // Rounded Keybind & Party Dots Pill below card + Quick 4-Move HUD Bar when deployed!
         let strip = [8.0, 91.0, 210.0, 14.0];
         draw_round_box(batch, strip, 5.0, 0xCC0A_101E, Some(0x773A_517D));
         for i in 0..cs.party.len() {
@@ -975,7 +1144,21 @@ pub fn render_hud_post(host: &dyn ClientHost, batch: &mut dyn DrawContext) {
             };
             draw_capsule_shape(batch, [dot_x, 95.5, 8.0, 5.0], col);
         }
-        batch.text("[R]Menú [G] [V] [M] [X]", [86.0, 94.0], COL_TEXT, true);
+        batch.text("[R]Menú [H]Hab [N]Mapa", [84.0, 94.0], COL_TEXT, true);
+
+        // Quick 4-Move Bar right on HUD when active so all 4 moves are visible at a glance!
+        if b.active && let Some(sp) = find_species(&b.kind) {
+            let ms = sp.moveset();
+            let mb = [8.0, 108.0, 210.0, 22.0];
+            draw_round_box(batch, mb, 5.0, COL_SURFACE, Some(0x8838_BDF8));
+            let cw = 50.0;
+            for (mi, ab) in ms.iter().enumerate() {
+                let mx = 11.0 + (mi as f32) * (cw + 1.5);
+                draw_capsule_shape(batch, [mx, 111.5, 3.0, 15.0], ab.color());
+                batch.text(&format!("[{}]", mi + 1), [mx + 5.0, 110.5], ab.color(), true);
+                batch.text(trunc(ab.name(), 7), [mx + 5.0, 119.5], COL_TEXT, false);
+            }
+        }
     }
 
     // 6) Top-Right Rounded Status + Buffs + Nearby Rare/Shiny/Boss Radar Pill!
@@ -1485,8 +1668,9 @@ struct Layout {
 }
 
 fn main_layout(sw: f32, sh: f32) -> Layout {
-    let pw = (sw - 16.0).clamp(368.0, 508.0);
-    let ph = (sh - 14.0).clamp(212.0, 296.0);
+    let sc = ui_scale();
+    let pw = ((446.0 * sc).min(sw - 12.0)).clamp(330.0, sw - 12.0);
+    let ph = ((256.0 * sc).min(sh - 12.0)).clamp(192.0, sh - 12.0);
     Layout {
         px: (sw - pw) * 0.5,
         py: (sh - ph) * 0.5,
@@ -1495,19 +1679,20 @@ fn main_layout(sw: f32, sh: f32) -> Layout {
     }
 }
 
-fn tab_rects(l: &Layout) -> [(MainTab, [f32; 4]); 5] {
-    let start_x = l.px + 72.0;
-    let avail = (l.pw - 104.0).max(200.0);
-    let gap = 4.0;
-    let tw = (avail - gap * 4.0) / 5.0;
+fn tab_rects(l: &Layout) -> [(MainTab, [f32; 4]); 6] {
+    let start_x = l.px + 68.0;
+    let avail = (l.pw - 98.0).max(200.0);
+    let gap = 3.0;
+    let tw = (avail - gap * 5.0) / 6.0;
     let tabs = [
         MainTab::Team,
         MainTab::PcBox,
         MainTab::Bestiary,
         MainTab::Recipes,
         MainTab::Guide,
+        MainTab::Settings,
     ];
-    let mut out = [(MainTab::Team, [0.0; 4]); 5];
+    let mut out = [(MainTab::Team, [0.0; 4]); 6];
     for (i, t) in tabs.iter().enumerate() {
         out[i] = (*t, [start_x + (i as f32) * (tw + gap), l.py + 6.0, tw, 18.0]);
     }
@@ -1544,26 +1729,30 @@ pub fn render_screen_post(host: &dyn ClientHost, batch: &mut dyn DrawContext, mo
         render_shop_screen(batch, sw, sh, mouse, &cs);
         return;
     }
+    if mode == ScreenMode::WorldMap {
+        render_world_map_screen(batch, sw, sh, mouse, &cs);
+        return;
+    }
 
     batch.fill_gradient([0.0, 0.0, sw, sh], 0xC604_0710, 0xDA0A_0F20);
 
     let l = main_layout(sw, sh);
-    if !batch.sprite("poke_beasts:gui/smash_bg", [0.0, 0.0, 256.0, 144.0], [l.px, l.py, l.pw, l.ph], None) {
-        draw_round_box(batch, [l.px, l.py, l.pw, l.ph], 10.0, COL_SURFACE, Some(COL_CYAN));
-    }
+    // Use themed panel drawing so all 4 UI skins visually transform the entire Main Menu!
+    draw_round_box(batch, [l.px, l.py, l.pw, l.ph], 10.0, COL_SURFACE, Some(COL_CYAN));
 
     // Sleek Rounded Top Brand Pill (zero stray corner triangles!)
-    draw_round_box(batch, [l.px + 8.0, l.py + 6.0, 58.0, 18.0], 5.5, COL_CRIMSON, Some(0xFFFF_8FA0));
-    batch.text("POKEBEAST", [l.px + 12.0, l.py + 11.0], 0xFFFF_FFFF, true);
+    draw_round_box(batch, [l.px + 8.0, l.py + 6.0, 56.0, 18.0], 5.5, COL_CRIMSON, Some(0xFFFF_8FA0));
+    batch.text("POKEBEAST", [l.px + 11.0, l.py + 11.0], 0xFFFF_FFFF, true);
 
     let trects = tab_rects(&l);
     let compact = l.pw < 450.0;
     let tab_labels = [
-        (if compact { format!("EQUIP {}", cs.party.len()) } else { format!("EQUIPO ({})", cs.party.len()) }, COL_EMERALD),
-        (if compact { format!("PC ({})", cs.pc.len()) } else { format!("CAJA PC ({})", cs.pc.len()) }, COL_CYAN),
+        (if compact { format!("EQ {}", cs.party.len()) } else { format!("EQUIPO ({})", cs.party.len()) }, COL_EMERALD),
+        (if compact { format!("PC {}", cs.pc.len()) } else { format!("CAJA PC ({})", cs.pc.len()) }, COL_CYAN),
         (if compact { format!("DEX {}", cs.caught.len()) } else { format!("BESTIARIO {}", cs.caught.len()) }, COL_GOLD),
         ("RECETAS".to_owned(), COL_ORANGE),
         ("GUÍA".to_owned(), COL_VIOLET),
+        ("⚙ TEMA".to_owned(), COL_CYAN),
     ];
     for (i, (t, r)) in trects.iter().enumerate() {
         draw_round_tab(batch, *r, &tab_labels[i].0, tab_labels[i].1, cs.tab == *t, in_rect(mouse, *r));
@@ -1581,6 +1770,7 @@ pub fn render_screen_post(host: &dyn ClientHost, batch: &mut dyn DrawContext, mo
         MainTab::Bestiary => render_tab_bestiary(batch, &l, by, bh, mouse, &cs),
         MainTab::Recipes => render_tab_recipes(batch, &l, by, bh, mouse, &cs),
         MainTab::Guide => render_tab_guide(batch, &l, by, bh),
+        MainTab::Settings => render_tab_settings(batch, &l, by, bh, mouse, &cs),
     }
 }
 
@@ -1668,29 +1858,43 @@ fn render_tab_team(
 
         let ix = rx + vw + 13.0;
         let iw = rw - vw - 20.0;
-        let star = if b.shiny { "★ " } else { "" };
-        batch.text(&format!("{star}{}", trunc(&b.name, 14)), [ix, by + 9.0], ac, true);
-        batch.text(&format!("Nv.{} {} · {}", b.level, b.rank_badge(), el.label()), [ix, by + 19.5], COL_TEXT, true);
-        batch.text(&format!("{} · {}", b.nature.label(), b.mount_kind().label()), [ix, by + 29.5], COL_MUTED, false);
+        let star = if b.shiny || b.evolved { "★ " } else { "" };
+        let evo_tag = if b.evolved { " [EVO]" } else { "" };
+        batch.text(&format!("{star}{}{evo_tag}", trunc(&b.name, 13)), [ix, by + 8.0], ac, true);
+        batch.text(&format!("Nv.{} {} · {}", b.level, b.rank_badge(), el.label()), [ix, by + 17.5], COL_TEXT, true);
+        batch.text(&format!("{} · {}", b.nature.label(), b.trait_kind.label()), [ix, by + 26.5], COL_GOLD, false);
+        batch.text(
+            &format!("IV {} ({}/{}/{}/{}) · {}", b.iv_grade(), b.iv_hp, b.iv_atk, b.iv_def, b.iv_spd, b.trait_kind.desc()),
+            [ix, by + 35.5],
+            COL_MUTED,
+            false,
+        );
 
-        // Rounded capsule stat comparison bars with numbers!
+        // Rounded capsule stat comparison bars!
         let bar_x = ix + 24.0;
         let bar_w = (iw - 26.0).max(40.0);
-        batch.text("HP", [ix, by + 40.0], COL_EMERALD, true);
-        draw_round_bar(batch, [bar_x, by + 41.0, bar_w, 5.5], (b.max_hp / 160.0).clamp(0.10, 1.0), COL_EMERALD);
-        batch.text("ATQ", [ix, by + 49.0], COL_CRIMSON, true);
-        draw_round_bar(batch, [bar_x, by + 50.0, bar_w, 5.5], (b.atk / 32.0).clamp(0.10, 1.0), COL_CRIMSON);
+        batch.text("HP", [ix, by + 45.5], COL_EMERALD, true);
+        draw_round_bar(batch, [bar_x, by + 46.5, bar_w, 5.0], (b.max_hp / 160.0).clamp(0.10, 1.0), COL_EMERALD);
+        batch.text("ATQ", [ix, by + 53.5], COL_CRIMSON, true);
+        draw_round_bar(batch, [bar_x, by + 54.5, bar_w, 5.0], (b.atk / 32.0).clamp(0.10, 1.0), COL_CRIMSON);
         let vel: f32 = match b.mount_kind() {
             MountKind::Flying => 1.38,
             MountKind::FastGround => 1.28,
             MountKind::Aquatic => 1.20,
             MountKind::Ground => 1.05,
-        } * b.nature.speed_mult();
-        batch.text("VEL", [ix, by + 58.0], COL_CYAN, true);
-        draw_round_bar(batch, [bar_x, by + 59.0, bar_w, 5.5], (vel / 1.65_f32).clamp(0.14, 1.0), COL_CYAN);
+        } * b.nature.speed_mult() * b.trait_kind.speed_mult();
+        batch.text("VEL", [ix, by + 61.5], COL_CYAN, true);
+        draw_round_bar(batch, [bar_x, by + 62.5, bar_w, 5.0], (vel / 1.65_f32).clamp(0.14, 1.0), COL_CYAN);
 
-        // Full Spanish ability name (no truncation!)
-        batch.text(&format!("✦ {}", b.ability().name()), [ix, by + 68.5], COL_GOLD, true);
+        // Lv.30 Evolution preview & 4-move hint!
+        let evo_line = if b.evolved {
+            "★ Forma Evolucionada Nv.30 Activa".to_owned()
+        } else if let Some(sp) = find_species(&b.kind) {
+            format!("Evo Nv.{EVOLUTION_LEVEL}: {}", trunc(&sp.evolved_name(), 18))
+        } else {
+            format!("✦ {}", b.ability().name())
+        };
+        batch.text(&evo_line, [ix, by + 70.5], COL_VIOLET, true);
 
         let nick_y = by + top_h + 7.0;
         let nick_r = [rx + 7.0, nick_y, rw - 60.0, 16.5];
@@ -2449,11 +2653,18 @@ fn compute_hover_id(mode: ScreenMode, sw: f32, sh: f32, mouse: [f32; 2], cs: &Cl
 
 // === Mouse & Keyboard Input on Custom Screens ===
 pub fn on_screen_mouse_pressed(mouse: [f32; 2], button: i32) -> bool {
-    if button != 0 {
+    if button != 0 && button != 1 {
         return false;
     }
     let mut cs = state().lock().unwrap();
     let [sw, sh] = cs.last_screen_size;
+
+    if cs.screen_mode == ScreenMode::WorldMap {
+        return handle_world_map_click(&mut cs, sw, sh, mouse, button);
+    }
+    if button != 0 {
+        return false;
+    }
 
     if cs.screen_mode == ScreenMode::HealingMachine {
         let pw = (sw - 24.0).clamp(364.0, 448.0);
@@ -2754,6 +2965,9 @@ pub fn on_screen_mouse_pressed(mouse: [f32; 2], button: i32) -> bool {
             }
         }
         MainTab::Guide => {}
+        MainTab::Settings => {
+            handle_settings_click(&mut cs, &l, by, bh, mouse);
+        }
     }
     true
 }
@@ -2803,6 +3017,11 @@ pub fn on_screen_key_pressed(key: &str) -> bool {
             trigger_radial_slice(&mut cs, idx);
             return true;
         }
+        return true;
+    }
+    if cs.screen_mode == ScreenMode::WorldMap && key == "key.keyboard.n" {
+        cs.queue_sound("poke_beasts:ui.close", 0.45, 1.0);
+        cs.close_screen_queued = true;
         return true;
     }
     if cs.screen_mode == ScreenMode::Main && key == "key.keyboard.r" {
@@ -2862,6 +3081,13 @@ struct ClientStateRender {
     vs_ticks_left: u16,
     tick: u64,
     toast: Option<Toast>,
+    ui_skin: u8,
+    ui_scale_pct: u8,
+    world_map: Option<WorldMapPacket>,
+    map_zoom: u8,
+    map_filter_mask: u8,
+    marker_kind_sel: u8,
+    markers: Vec<MapMarker>,
 }
 
 impl ClientState {
@@ -2897,6 +3123,13 @@ impl ClientState {
             vs_ticks_left: self.vs_ticks_left,
             tick: self.tick,
             toast: self.toast.clone(),
+            ui_skin: self.ui_skin,
+            ui_scale_pct: self.ui_scale_pct,
+            world_map: self.world_map.clone(),
+            map_zoom: self.map_zoom,
+            map_filter_mask: self.map_filter_mask,
+            marker_kind_sel: self.marker_kind_sel,
+            markers: self.markers.clone(),
         }
     }
 }
@@ -3080,4 +3313,449 @@ fn render_shop_screen(
             true,
         );
     }
+}
+
+// =========================================================================
+// v3.4.0: Client Prefs Persistence (UI Skin, UI Scale & Map Markers)
+// =========================================================================
+
+fn load_client_prefs(host: &dyn ClientHost) {
+    let mut skin = 0u8;
+    let mut scale_pct = 100u8;
+    let mut markers = Vec::new();
+    if let Ok(p) = ConfigPath::new("poke_beasts_ui_prefs.txt")
+        && let Ok(bytes) = host.data_files().read(&p)
+    {
+        for line in String::from_utf8_lossy(&bytes).lines() {
+            if let Some(v) = line.strip_prefix("skin=") {
+                skin = v.trim().parse::<u8>().unwrap_or(0).min(3);
+            } else if let Some(v) = line.strip_prefix("scale=") {
+                scale_pct = v.trim().parse::<u8>().unwrap_or(100).clamp(75, 130);
+            } else if let Some(rest) = line.strip_prefix("marker=") {
+                let parts: Vec<&str> = rest.split('|').collect();
+                if parts.len() >= 5
+                    && let (Ok(x), Ok(y), Ok(z), Ok(k)) = (
+                        parts[0].parse::<i32>(),
+                        parts[1].parse::<i16>(),
+                        parts[2].parse::<i32>(),
+                        parts[3].parse::<u8>(),
+                    )
+                {
+                    markers.push(MapMarker {
+                        x,
+                        y,
+                        z,
+                        icon_kind: k.min(5),
+                        label: parts[4].to_owned(),
+                    });
+                }
+            }
+        }
+    }
+    ACTIVE_SKIN.store(skin, Ordering::Relaxed);
+    ACTIVE_SCALE_PCT.store(scale_pct, Ordering::Relaxed);
+    let mut cs = state().lock().unwrap();
+    cs.ui_skin = skin;
+    cs.ui_scale_pct = scale_pct;
+    cs.markers = markers;
+}
+
+fn save_client_prefs(host: &dyn ClientHost, skin: u8, scale_pct: u8, markers: &[MapMarker]) {
+    if let Ok(p) = ConfigPath::new("poke_beasts_ui_prefs.txt") {
+        let mut out = format!("skin={skin}\nscale={scale_pct}\n");
+        for m in markers.iter().take(32) {
+            let clean = m.label.replace(['|', '\n', '\r'], " ");
+            out.push_str(&format!("marker={}|{}|{}|{}|{clean}\n", m.x, m.y, m.z, m.icon_kind));
+        }
+        let _ = host.data_files().write(&p, out.as_bytes());
+    }
+}
+
+// =========================================================================
+// v3.4.0: Settings Tab (4 Distinct UI Skins, UI Scale & World Map Shortcut)
+// =========================================================================
+
+fn render_tab_settings(
+    batch: &mut dyn DrawContext,
+    l: &Layout,
+    by: f32,
+    bh: f32,
+    mouse: [f32; 2],
+    cs: &ClientStateRender,
+) {
+    let px = l.px + 10.0;
+    let pw = l.pw - 20.0;
+
+    batch.text("✦ ESTILO / SKIN DE INTERFAZ (4 diseños distintos + packs HUD Vanilla)", [px, by + 4.0], COL_GOLD, true);
+
+    let card_w = (pw - 18.0) * 0.25;
+    let card_h = 58.0;
+    for (idx, &(name, desc, pack, accent)) in UI_SKINS.iter().enumerate() {
+        let r = [px + (idx as f32) * (card_w + 6.0), by + 17.0, card_w, card_h];
+        let sel = cs.ui_skin as usize == idx;
+        let hov = in_rect(mouse, r);
+        draw_round_card(batch, r, sel, hov, accent);
+        draw_capsule_shape(batch, [r[0] + 6.0, r[1] + 6.0, card_w - 12.0, 5.0], accent);
+        batch.text(name, [r[0] + 7.0, r[1] + 15.0], if sel { COL_GOLD } else { COL_TEXT }, true);
+        batch.text(trunc(desc, 17), [r[0] + 7.0, r[1] + 27.0], COL_MUTED, false);
+        batch.text(trunc(pack, 18), [r[0] + 7.0, r[1] + 38.0], accent, false);
+        if sel {
+            batch.text("✓ ACTIVO", [r[0] + 7.0, r[1] + 47.0], COL_EMERALD, true);
+        }
+    }
+
+    // UI Size / Scale Selector
+    let sy = by + 86.0;
+    batch.text(&format!("✦ TAMAÑO DE INTERFACES: {}%", cs.ui_scale_pct), [px, sy], COL_CYAN, true);
+    let bw = (pw - 24.0) / 5.0;
+    for (idx, &pct) in UI_SCALE_PRESETS.iter().enumerate() {
+        let r = [px + (idx as f32) * (bw + 6.0), sy + 13.0, bw, 22.0];
+        let sel = cs.ui_scale_pct == pct;
+        let hov = in_rect(mouse, r);
+        draw_round_btn(batch, r, &format!("{pct}%"), if sel { COL_GOLD } else { COL_CYAN }, sel || hov, true);
+    }
+
+    // Global World Map Shortcut + Vanilla Resource Pack Info
+    let my = sy + 46.0;
+    let map_btn = [px, my, pw * 0.48, 28.0];
+    draw_round_btn(batch, map_btn, "🗺 ABRIR MAPA GLOBAL [N]", COL_EMERALD, in_rect(mouse, map_btn), true);
+
+    let info_r = [px + pw * 0.50, my, pw * 0.50, (bh - (my - by) - 6.0).max(46.0)];
+    draw_round_box(batch, info_r, 6.0, COL_CARD, Some(COL_BORDER));
+    batch.text("HUD Vanilla a juego:", [info_r[0] + 8.0, info_r[1] + 6.0], COL_GOLD, true);
+    batch.text("Activa en Paquetes de Recursos:", [info_r[0] + 8.0, info_r[1] + 17.0], COL_TEXT, false);
+    let pack_name = UI_SKINS[usize::from(cs.ui_skin.min(3))].2;
+    batch.text(pack_name, [info_r[0] + 8.0, info_r[1] + 29.0], COL_CYAN, true);
+}
+
+fn handle_settings_click(cs: &mut ClientState, l: &Layout, by: f32, _bh: f32, mouse: [f32; 2]) {
+    let px = l.px + 10.0;
+    let pw = l.pw - 20.0;
+    let card_w = (pw - 18.0) * 0.25;
+    let card_h = 58.0;
+    for idx in 0..UI_SKINS.len() {
+        let r = [px + (idx as f32) * (card_w + 6.0), by + 17.0, card_w, card_h];
+        if in_rect(mouse, r) {
+            cs.ui_skin = idx as u8;
+            ACTIVE_SKIN.store(cs.ui_skin, Ordering::Relaxed);
+            cs.prefs_dirty = true;
+            cs.queue_sound("poke_beasts:ui.click", 0.65, 1.12);
+            return;
+        }
+    }
+
+    let sy = by + 86.0;
+    let bw = (pw - 24.0) / 5.0;
+    for (idx, &pct) in UI_SCALE_PRESETS.iter().enumerate() {
+        let r = [px + (idx as f32) * (bw + 6.0), sy + 13.0, bw, 22.0];
+        if in_rect(mouse, r) {
+            cs.ui_scale_pct = pct;
+            ACTIVE_SCALE_PCT.store(pct, Ordering::Relaxed);
+            cs.prefs_dirty = true;
+            cs.queue_sound("poke_beasts:ui.click", 0.60, 1.05);
+            return;
+        }
+    }
+
+    let my = sy + 46.0;
+    let map_btn = [px, my, pw * 0.48, 28.0];
+    if in_rect(mouse, map_btn) {
+        cs.open_map_queued = true;
+        cs.queue_sound("poke_beasts:ui.open", 0.60, 1.05);
+    }
+}
+
+// =========================================================================
+// v3.4.0: Global World Map Screen (Animals, Monsters, Altitude Layers & Markers)
+// =========================================================================
+
+fn map_panel_rect(sw: f32, sh: f32) -> [f32; 4] {
+    let sc = ui_scale();
+    let pw = ((450.0 * sc).min(sw - 14.0)).clamp(350.0, sw - 14.0);
+    let ph = ((254.0 * sc).min(sh - 14.0)).clamp(198.0, sh - 14.0);
+    [(sw - pw) * 0.5, (sh - ph) * 0.5, pw, ph]
+}
+
+fn map_range_blocks(zoom: u8) -> f32 {
+    match zoom {
+        0 => 128.0,
+        1 => 64.0,
+        _ => 32.0,
+    }
+}
+
+fn render_world_map_screen(
+    batch: &mut dyn DrawContext,
+    sw: f32,
+    sh: f32,
+    mouse: [f32; 2],
+    cs: &ClientStateRender,
+) {
+    batch.fill_gradient([0.0, 0.0, sw, sh], 0xC004_0710, 0xD80A_1020);
+    let p = map_panel_rect(sw, sh);
+    draw_round_box(batch, p, 10.0, COL_SURFACE, Some(COL_EMERALD));
+
+    let (px_w, py_w, pz_w, pyaw) = cs
+        .world_map
+        .as_ref()
+        .map_or((0, 64, 0, 0.0), |m| (m.player_x, m.player_y, m.player_z, m.player_yaw));
+
+    batch.text(
+        &format!("🗺 MAPA GLOBAL  ·  Pos X:{px_w}  Capa Y:{py_w}  Z:{pz_w}"),
+        [p[0] + 10.0, p[1] + 9.0],
+        COL_GOLD,
+        true,
+    );
+    let close_r = [p[0] + p[2] - 25.0, p[1] + 6.0, 18.0, 17.0];
+    draw_round_btn(batch, close_r, "×", COL_CRIMSON, in_rect(mouse, close_r), true);
+
+    // Left square radar canvas
+    let map_sz = (p[3] - 36.0).min(p[2] * 0.56).max(140.0);
+    let mr = [p[0] + 10.0, p[1] + 27.0, map_sz, map_sz];
+    draw_round_box(batch, mr, 8.0, 0xEE06_0D18, Some(COL_CYAN));
+    let mcx = mr[0] + mr[2] * 0.5;
+    let mcy = mr[1] + mr[3] * 0.5;
+    let half = mr[2] * 0.46;
+    let range = map_range_blocks(cs.map_zoom);
+
+    // Subtle radar crosshair & range ring lines
+    batch.fill([mr[0] + 6.0, mcy, mr[2] - 12.0, 0.8], 0x3338_BDF8);
+    batch.fill([mcx, mr[1] + 6.0, 0.8, mr[3] - 12.0], 0x3338_BDF8);
+    batch.text("N", [mcx - 3.0, mr[1] + 3.0], COL_CYAN, true);
+    batch.text("S", [mcx - 3.0, mr[1] + mr[3] - 11.0], COL_MUTED, true);
+    batch.text("O", [mr[0] + 4.0, mcy - 4.0], COL_MUTED, true);
+    batch.text("E", [mr[0] + mr[2] - 10.0, mcy - 4.0], COL_MUTED, true);
+
+    let mut hovered_tip: Option<String> = None;
+
+    // Draw live server blips (Animals, Monsters, Rare/Bosses, Camps, Own Beasts)
+    if let Some(ref wm) = cs.world_map {
+        for b in &wm.blips {
+            let filter_bit = match b.kind {
+                0 => 1u8 << 0,
+                1 => 1u8 << 1,
+                2 => 1u8 << 2,
+                3 => 1u8 << 3,
+                _ => 1u8 << 0,
+            };
+            if (cs.map_filter_mask & filter_bit) == 0 {
+                continue;
+            }
+            let dx = (b.x - px_w) as f32;
+            let dz = (b.z - pz_w) as f32;
+            let sx = mcx + (dx / range) * half;
+            let sy = mcy + (dz / range) * half;
+            if sx < mr[0] + 4.0 || sx > mr[0] + mr[2] - 4.0 || sy < mr[1] + 4.0 || sy > mr[1] + mr[3] - 4.0 {
+                continue;
+            }
+            let (col, sz) = match b.kind {
+                0 => (COL_EMERALD, 3.5),
+                1 => (COL_CRIMSON, 4.0),
+                2 => (COL_VIOLET, 5.2),
+                3 => (COL_CYAN, 5.8),
+                _ => (COL_GOLD, 4.5),
+            };
+            draw_capsule_shape(batch, [sx - sz * 0.5, sy - sz * 0.5, sz, sz], col);
+
+            let dy = b.y - py_w;
+            if (mouse[0] - sx).abs() <= 5.5 && (mouse[1] - sy).abs() <= 5.5 {
+                let dist = (dx * dx + dz * dz).sqrt().round() as i32;
+                let dir_y = if dy > 3 { format!("▲+{dy}") } else if dy < -3 { format!("▼{dy}") } else { "●".to_owned() };
+                hovered_tip = Some(format!("{} · Capa Y:{} ({}) · {}m", b.name, b.y, dir_y, dist));
+            }
+        }
+    }
+
+    // Draw saved Specialized Markers
+    if (cs.map_filter_mask & (1 << 4)) != 0 {
+        for m in &cs.markers {
+            let dx = (m.x - px_w) as f32;
+            let dz = (m.z - pz_w) as f32;
+            let sx = (mcx + (dx / range) * half).clamp(mr[0] + 6.0, mr[0] + mr[2] - 6.0);
+            let sy = (mcy + (dz / range) * half).clamp(mr[1] + 6.0, mr[1] + mr[3] - 6.0);
+            let (ico, _, col) = MARKER_KINDS[usize::from(m.icon_kind.min(5))];
+            draw_capsule_shape(batch, [sx - 3.5, sy - 3.5, 7.0, 7.0], col);
+            batch.text(ico, [sx - 3.5, sy - 4.5], 0xFFFF_FFFF, true);
+            if (mouse[0] - sx).abs() <= 6.5 && (mouse[1] - sy).abs() <= 6.5 {
+                let dist = (dx * dx + dz * dz).sqrt().round() as i32;
+                hovered_tip = Some(format!("{ico} {} · Capa Y:{} · {}m (X:{} Z:{})", m.label, m.y, dist, m.x, m.z));
+            }
+        }
+    }
+
+    // Player center arrow
+    let rad_yaw = pyaw.to_radians();
+    let fx = -rad_yaw.sin() * 6.0;
+    let fz = rad_yaw.cos() * 6.0;
+    draw_capsule_shape(batch, [mcx - 3.0, mcy - 3.0, 6.0, 6.0], 0xFFFF_FFFF);
+    draw_capsule_shape(batch, [mcx + fx - 1.5, mcy + fz - 1.5, 3.0, 3.0], COL_GOLD);
+
+    // Right sidebar: Zoom, Filters, Specialized Marker Creator & Marker List
+    let rx = mr[0] + mr[2] + 8.0;
+    let rw = p[0] + p[2] - rx - 10.0;
+    let ry = mr[1];
+
+    // Zoom buttons
+    let zw = (rw - 8.0) / 3.0;
+    for (zi, lbl) in ["1x 128m", "2x 64m", "3x 32m"].iter().enumerate() {
+        let r = [rx + (zi as f32) * (zw + 4.0), ry, zw, 16.0];
+        draw_round_btn(batch, r, lbl, COL_CYAN, cs.map_zoom as usize == zi || in_rect(mouse, r), true);
+    }
+
+    // Filter toggles (5 pills)
+    let fy = ry + 20.0;
+    let filters = [("Anim.", COL_EMERALD), ("Monst.", COL_CRIMSON), ("Raros", COL_VIOLET), ("Camp.", COL_CYAN), ("Marc.", COL_GOLD)];
+    let fw = (rw - 12.0) / 5.0;
+    for (fi, &(lbl, col)) in filters.iter().enumerate() {
+        let r = [rx + (fi as f32) * (fw + 3.0), fy, fw, 15.0];
+        let on = (cs.map_filter_mask & (1 << fi)) != 0;
+        draw_round_btn(batch, r, lbl, col, on || in_rect(mouse, r), true);
+    }
+
+    // Specialized Marker Type Selector
+    let my = fy + 21.0;
+    batch.text("Marcador (Clic der. en mapa o botón):", [rx, my], COL_MUTED, false);
+    let kw = (rw - 15.0) / 6.0;
+    for (ki, &(ico, _, col)) in MARKER_KINDS.iter().enumerate() {
+        let r = [rx + (ki as f32) * (kw + 3.0), my + 11.0, kw, 16.0];
+        let sel = cs.marker_kind_sel as usize == ki;
+        draw_round_btn(batch, r, ico, col, sel || in_rect(mouse, r), true);
+    }
+
+    let add_r = [rx, my + 31.0, rw, 18.0];
+    let (_, kname, kcol) = MARKER_KINDS[usize::from(cs.marker_kind_sel.min(5))];
+    draw_round_btn(batch, add_r, &format!("＋ Marcar aquí ({kname})"), kcol, in_rect(mouse, add_r), true);
+
+    // Saved Markers list (click [×] to remove)
+    let ly = my + 54.0;
+    batch.text(&format!("Marcadores ({}):", cs.markers.len()), [rx, ly], COL_GOLD, true);
+    let max_rows = (((mr[1] + mr[3]) - (ly + 12.0)) / 14.0).floor().max(1.0) as usize;
+    for (mi, m) in cs.markers.iter().take(max_rows).enumerate() {
+        let row_y = ly + 12.0 + (mi as f32) * 14.0;
+        let (ico, _, col) = MARKER_KINDS[usize::from(m.icon_kind.min(5))];
+        let del_r = [rx + rw - 14.0, row_y, 13.0, 12.0];
+        batch.text(
+            &format!("{ico} {} Y:{} ({},{})", trunc(&m.label, 8), m.y, m.x, m.z),
+            [rx, row_y + 1.5],
+            col,
+            false,
+        );
+        draw_round_btn(batch, del_r, "×", COL_CRIMSON, in_rect(mouse, del_r), true);
+    }
+
+    // Hover Tooltip over map blip
+    if let Some(tip) = hovered_tip {
+        let tw = batch.text_width(&tip) + 12.0;
+        let tx = (mouse[0] + 8.0).min(sw - tw - 6.0);
+        let ty = (mouse[1] - 18.0).max(6.0);
+        draw_round_box(batch, [tx, ty, tw, 15.0], 4.5, 0xF208_0E1C, Some(COL_GOLD));
+        batch.text(&tip, [tx + 6.0, ty + 3.5], COL_TEXT, true);
+    }
+}
+
+fn handle_world_map_click(cs: &mut ClientState, sw: f32, sh: f32, mouse: [f32; 2], button: i32) -> bool {
+    let p = map_panel_rect(sw, sh);
+    let close_r = [p[0] + p[2] - 25.0, p[1] + 6.0, 18.0, 17.0];
+    if button == 0 && in_rect(mouse, close_r) {
+        cs.queue_sound("poke_beasts:ui.close", 0.50, 1.0);
+        cs.close_screen_queued = true;
+        return true;
+    }
+
+    let map_sz = (p[3] - 36.0).min(p[2] * 0.56).max(140.0);
+    let mr = [p[0] + 10.0, p[1] + 27.0, map_sz, map_sz];
+
+    // Right-click anywhere inside the map drops a specialized marker at that exact world location!
+    if button == 1 && in_rect(mouse, mr) {
+        let (px_w, py_w, pz_w) = cs
+            .world_map
+            .as_ref()
+            .map_or((0, 64, 0), |m| (m.player_x, m.player_y, m.player_z));
+        let mcx = mr[0] + mr[2] * 0.5;
+        let mcy = mr[1] + mr[3] * 0.5;
+        let half = mr[2] * 0.46;
+        let range = map_range_blocks(cs.map_zoom);
+        let wx = px_w + (((mouse[0] - mcx) / half) * range).round() as i32;
+        let wz = pz_w + (((mouse[1] - mcy) / half) * range).round() as i32;
+        let (_, kname, _) = MARKER_KINDS[usize::from(cs.marker_kind_sel.min(5))];
+        cs.markers.push(MapMarker {
+            x: wx,
+            y: py_w,
+            z: wz,
+            icon_kind: cs.marker_kind_sel.min(5),
+            label: format!("{kname} #{}", cs.markers.len() + 1),
+        });
+        cs.prefs_dirty = true;
+        cs.queue_sound("poke_beasts:ui.click", 0.65, 1.20);
+        return true;
+    }
+
+    if button != 0 {
+        return true;
+    }
+
+    let rx = mr[0] + mr[2] + 8.0;
+    let rw = p[0] + p[2] - rx - 10.0;
+    let ry = mr[1];
+    let zw = (rw - 8.0) / 3.0;
+    for zi in 0..3usize {
+        if in_rect(mouse, [rx + (zi as f32) * (zw + 4.0), ry, zw, 16.0]) {
+            cs.map_zoom = zi as u8;
+            cs.queue_sound("poke_beasts:ui.tab", 0.5, 1.1);
+            return true;
+        }
+    }
+
+    let fy = ry + 20.0;
+    let fw = (rw - 12.0) / 5.0;
+    for fi in 0..5usize {
+        if in_rect(mouse, [rx + (fi as f32) * (fw + 3.0), fy, fw, 15.0]) {
+            cs.map_filter_mask ^= 1u8 << fi;
+            cs.queue_sound("poke_beasts:ui.click", 0.5, 1.05);
+            return true;
+        }
+    }
+
+    let my = fy + 21.0;
+    let kw = (rw - 15.0) / 6.0;
+    for ki in 0..6usize {
+        if in_rect(mouse, [rx + (ki as f32) * (kw + 3.0), my + 11.0, kw, 16.0]) {
+            cs.marker_kind_sel = ki as u8;
+            cs.queue_sound("poke_beasts:ui.click", 0.5, 1.12);
+            return true;
+        }
+    }
+
+    let add_r = [rx, my + 31.0, rw, 18.0];
+    if in_rect(mouse, add_r) {
+        let (px_w, py_w, pz_w) = cs
+            .world_map
+            .as_ref()
+            .map_or((0, 64, 0), |m| (m.player_x, m.player_y, m.player_z));
+        let (_, kname, _) = MARKER_KINDS[usize::from(cs.marker_kind_sel.min(5))];
+        cs.markers.push(MapMarker {
+            x: px_w,
+            y: py_w,
+            z: pz_w,
+            icon_kind: cs.marker_kind_sel.min(5),
+            label: format!("{kname} #{}", cs.markers.len() + 1),
+        });
+        cs.prefs_dirty = true;
+        cs.queue_sound("poke_beasts:ui.click", 0.65, 1.2);
+        return true;
+    }
+
+    let ly = my + 54.0;
+    let max_rows = (((mr[1] + mr[3]) - (ly + 12.0)) / 14.0).floor().max(1.0) as usize;
+    for mi in 0..cs.markers.len().min(max_rows) {
+        let row_y = ly + 12.0 + (mi as f32) * 14.0;
+        let del_r = [rx + rw - 14.0, row_y, 13.0, 12.0];
+        if in_rect(mouse, del_r) {
+            cs.markers.remove(mi);
+            cs.prefs_dirty = true;
+            cs.queue_sound("poke_beasts:ui.close", 0.5, 1.0);
+            return true;
+        }
+    }
+    true
 }

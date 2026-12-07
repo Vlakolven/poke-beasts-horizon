@@ -1,8 +1,7 @@
 // PokeSky Lite v2.2 — Edge-preserving bilateral cartoon smoother (Zelda painterly look),
 // Toggleable grouped-shape & character ink outlines (never per-block grid!), Hyrule aerial mist,
 // and visible 3D world-space flowing wind ribbons & drifting sunlit wind motes!
-override realistic_textures: bool = false;
-override cartoon_textures: bool = true;
+override texture_mode: u32 = 0u;
 override cel_shading: f32 = 0.88;
 override contact_shadows: bool = true;
 override enable_outlines: bool = true;
@@ -37,7 +36,8 @@ fn post(input: PostInput) -> vec4<f32> {
     var dd = scene_dist;
     var dr_raw = input.depth;
     var dd_raw = input.depth;
-    let use_cartoon = cartoon_textures && !realistic_textures;
+    let use_cartoon = texture_mode == 0u;
+    let is_real = texture_mode == 1u;
     let need_neighbors = input.depth > 0.00001 && ((use_cartoon && cel_shading > 0.001) || contact_shadows || (enable_outlines && ink_outlines > 0.001));
     if need_neighbors {
         let dl_raw = depth_at(uv_l);
@@ -73,7 +73,7 @@ fn post(input: PostInput) -> vec4<f32> {
         }
         let ao_fade = 1.0 - smoothstep(18.0, 40.0, scene_dist);
         let contact_ao = clamp(occ * 0.115 * ao_fade, 0.0, 0.38);
-        let ao_tint = mix(vec3<f32>(0.76, 0.82, 0.96), vec3<f32>(0.80, 0.80, 0.84), select(0.0, 1.0, realistic_textures));
+        let ao_tint = mix(vec3<f32>(0.76, 0.82, 0.96), vec3<f32>(0.80, 0.80, 0.84), select(0.0, 1.0, is_real));
         col *= mix(vec3<f32>(1.0), ao_tint * (1.0 - contact_ao), contact_ao * 1.35);
     }
 

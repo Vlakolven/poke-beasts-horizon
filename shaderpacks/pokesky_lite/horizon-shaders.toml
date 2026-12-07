@@ -1,9 +1,9 @@
 schema = 1
 id = "pokesky_lite"
 name = "PokeSky Lite"
-version = "2.3.0"
+version = "2.4.0"
 api = "0.2"
-description = "Modo dual Cel-Shading Zelda o Texturas Realistas (relieve PBR), sombras de contacto suaves + sombras reales 512px opcionales, luz dinamica en mano (antorcha, linterna, Baculo Astral), agua realista, reflejos y viento 3D."
+description = "Cielo atmosferico con nubes pintadas y Via Lactea, 4 modos de textura (Cel-Shading, Realista PBR con relieve 3D real, Simple Plano y Vanilla), sombras de contacto + 512px opcionales, luces estables y agua realista."
 authors = ["PokeBeasts"]
 license = "MIT"
 shared = ["common.wgsl"]
@@ -149,28 +149,17 @@ color = [1.0, 0.38, 0.12]
 blocks = ["lava", "magma_block"]
 
 [[particle_lights]]
-particles = ["end_rod", "witch"]
-color = [0.68, 0.50, 1.0]
-reach = 7.5
-
-[[particle_lights]]
-particles = ["flame", "small_flame", "lava"]
-color = [1.0, 0.58, 0.24]
-reach = 5.5
+particles = ["end_rod"]
+color = [0.62, 0.48, 0.92]
+reach = 4.5
 
 [[options]]
-id = "realistic_textures"
-name = "Texturas Realistas (Relieve PBR)"
-description = "Activa texturas realistas con relieve 3D, micro-contraste y brillo fisico (reemplaza el modo Cel-Shading mientras esta activo). Desactivalo para usar Cel-Shading Zelda."
-type = "bool"
-default = false
-
-[[options]]
-id = "cartoon_textures"
-name = "Texturas Cel-Shading (Zelda)"
-description = "Cartooniza las texturas de Minecraft (trazo pintado suave estilo Zelda). Desactiva ambas opciones para usar texturas vanilla limpias."
-type = "bool"
-default = true
+id = "texture_mode"
+name = "Estilo de texturas"
+description = "Elige entre Cel-Shading (Zelda pintado), Realista (relieve 3D + micro-detalle PBR), Simple Plano (bloques lisos sin ruido) o Vanilla."
+type = "choice"
+values = ["Cel-Shading", "Realista", "Simple Plano", "Vanilla"]
+default = "Cel-Shading"
 
 [[options]]
 id = "contact_shadows"
@@ -188,12 +177,12 @@ default = false
 
 [[options]]
 id = "hand_light_reflect"
-name = "Luz dinamica en mano (Reflejo)"
-description = "Sostener antorcha, linterna, piedra luminosa o Baculo Astral ilumina y refleja luz en el suelo y paredes frente a ti en tiempo real."
+name = "Luz dinamica en mano (Suave)"
+description = "Sostener antorcha, linterna o Baculo Astral ilumina suavemente el suelo y paredes cercanas sin destellos molestos."
 type = "float"
-default = 1.0
+default = 0.65
 min = 0.0
-max = 1.5
+max = 1.2
 step = 0.05
 
 [[options]]
@@ -236,9 +225,9 @@ step = 0.05
 [[options]]
 id = "ground_reflect"
 name = "Reflejo de luz en el suelo"
-description = "Brillo especular suave del sol, luna y antorchas en pisos y terreno, mas charcos reflectantes cuando llueve."
+description = "Brillo especular suave del sol, luna y charcos cuando llueve (calibrado para no saturar)."
 type = "float"
-default = 0.70
+default = 0.45
 min = 0.0
 max = 1.0
 step = 0.05

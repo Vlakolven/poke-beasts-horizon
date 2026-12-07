@@ -300,6 +300,101 @@ impl Nature {
     }
 }
 
+/// Random individual passive characteristic rolled on every captured animal/monster!
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum BeastTrait {
+    IronHeart = 0,     // Corazón Férreo (+12% DEF/HP)
+    NaturalHunter = 1, // Cazador Nato (+15% ATQ)
+    SwiftSpirit = 2,   // Espíritu Veloz (+15% VEL)
+    Regenerator = 3,   // Regenerador (Cura pasiva +2 HP)
+    ElementalFury = 4, // Furia Elemental (+18% Daño Hab.)
+    ThickHide = 5,     // Piel Dura (+14% HP)
+    LuckyStar = 6,     // Estrella Afortunada (+25% XP)
+    AlphaAura = 7,     // Aura Suprema (+8% ATQ y HP)
+}
+
+impl BeastTrait {
+    pub fn from_u8(v: u8) -> Self {
+        match v % 8 {
+            0 => Self::IronHeart,
+            1 => Self::NaturalHunter,
+            2 => Self::SwiftSpirit,
+            3 => Self::Regenerator,
+            4 => Self::ElementalFury,
+            5 => Self::ThickHide,
+            6 => Self::LuckyStar,
+            _ => Self::AlphaAura,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::IronHeart => "Corazón Férreo",
+            Self::NaturalHunter => "Cazador Nato",
+            Self::SwiftSpirit => "Espíritu Veloz",
+            Self::Regenerator => "Regenerador",
+            Self::ElementalFury => "Furia Elemental",
+            Self::ThickHide => "Piel Dura",
+            Self::LuckyStar => "Estrella Afortunada",
+            Self::AlphaAura => "Aura Suprema",
+        }
+    }
+
+    pub fn desc(self) -> &'static str {
+        match self {
+            Self::IronHeart => "+12% Resistencia",
+            Self::NaturalHunter => "+15% Ataque físico",
+            Self::SwiftSpirit => "+15% Velocidad",
+            Self::Regenerator => "Cura lenta en combate",
+            Self::ElementalFury => "+18% Daño habilidades",
+            Self::ThickHide => "+14% Vida máxima",
+            Self::LuckyStar => "+25% XP al combatir",
+            Self::AlphaAura => "+8% Todas las stats",
+        }
+    }
+
+    pub fn hp_mult(self) -> f32 {
+        match self {
+            Self::ThickHide => 1.14,
+            Self::IronHeart => 1.12,
+            Self::AlphaAura => 1.08,
+            _ => 1.0,
+        }
+    }
+
+    pub fn atk_mult(self) -> f32 {
+        match self {
+            Self::NaturalHunter => 1.15,
+            Self::AlphaAura => 1.08,
+            _ => 1.0,
+        }
+    }
+
+    pub fn ability_mult(self) -> f32 {
+        match self {
+            Self::ElementalFury => 1.18,
+            Self::AlphaAura => 1.08,
+            _ => 1.0,
+        }
+    }
+
+    pub fn speed_mult(self) -> f32 {
+        match self {
+            Self::SwiftSpirit => 1.15,
+            Self::AlphaAura => 1.08,
+            _ => 1.0,
+        }
+    }
+
+    pub fn xp_mult(self) -> f32 {
+        match self {
+            Self::LuckyStar => 1.25,
+            _ => 1.0,
+        }
+    }
+}
+
 pub struct SpeciesInfo {
     pub id: &'static str,
     pub name: &'static str,
@@ -317,6 +412,66 @@ pub struct SpeciesInfo {
 }
 
 impl SpeciesInfo {
+    /// Unique Level-30 Evolution form name for EVERY capturable species (all 82!).
+    pub fn evolved_name(&self) -> String {
+        let custom = match self.id {
+            "poke_beasts:giraffe" => Some("Jirafa Solar"),
+            "poke_beasts:forest_bear" => Some("Oso Guardián Ancestral"),
+            "poke_beasts:lion" => Some("León Emperador Solar"),
+            "poke_beasts:tiger" => Some("Tigre Sagrado"),
+            "poke_beasts:crocodile" => Some("Cocodrilo Leviatán"),
+            "poke_beasts:shark" => Some("Tiburón Megalodón"),
+            "poke_beasts:eagle" => Some("Águila Soberana"),
+            "poke_beasts:capybara" => Some("Capibara Zen Emperador"),
+            "poke_beasts:elephant" => Some("Elefante Coloso Real"),
+            "poke_beasts:penguin" => Some("Pingüino Monarca Glacial"),
+            "poke_beasts:gorilla" => Some("Gorila Titán Espalda-Plata"),
+            "poke_beasts:rhino" => Some("Rinoceronte Acorazado"),
+            "poke_beasts:orca" => Some("Orca Abisal Suprema"),
+            "poke_beasts:arctic_fox" => Some("Zorro Ártico Nueve-Colas"),
+            "poke_beasts:phoenix" => Some("Fénix Inmortal Celestial"),
+            "poke_beasts:shadow_stalker" => Some("Espectro Soberano Abisal"),
+            "poke_beasts:magma_drake" => Some("Draco Volcánico Prime"),
+            "poke_beasts:frost_golem" => Some("Coloso Glacial Eterno"),
+            "poke_beasts:storm_griffin" => Some("Grifo de la Tempestad"),
+            "poke_beasts:crystal_dragon" => Some("Dragón de Cristal Astral"),
+            "minecraft:wolf" => Some("Lobo Fenrir"),
+            "minecraft:cat" => Some("Pantera Real"),
+            "minecraft:ocelot" => Some("Jaguar Dorado"),
+            "minecraft:fox" => Some("Zorro Espíritu"),
+            "minecraft:chicken" => Some("Gallo Celestial"),
+            "minecraft:cow" => Some("Toro Colosal"),
+            "minecraft:sheep" => Some("Carnero Dorado"),
+            "minecraft:pig" => Some("Jabalí Imperial"),
+            "minecraft:horse" => Some("Pegaso Real"),
+            "minecraft:polar_bear" => Some("Oso Polar Titán"),
+            "minecraft:creeper" => Some("Creeper Supernova"),
+            "minecraft:zombie" => Some("Señor No-Muerto"),
+            "minecraft:skeleton" => Some("Arquero Espectral"),
+            "minecraft:spider" => Some("Arácnido Abisal"),
+            "minecraft:enderman" => Some("Monarca del Vacío"),
+            "minecraft:blaze" => Some("Señor de la Llama"),
+            "minecraft:warden" => Some("Guardián Primordial"),
+            _ => None,
+        };
+        if let Some(n) = custom {
+            return n.to_owned();
+        }
+        let suffix = match self.element {
+            Element::Fire => "Ígneo",
+            Element::Water => "Abisal",
+            Element::Ice => "Glacial",
+            Element::Nature => "Ancestral",
+            Element::Earth => "Titán",
+            Element::Storm => "Tormenta",
+            Element::Air => "Celestial",
+            Element::Steel => "Acorazado",
+            Element::Shadow => "Sombrío",
+            Element::Beast => "Supremo",
+        };
+        format!("{} {}", self.name, suffix)
+    }
+
     /// 4-move combat kit for this species: Slot 0 is its signature ability, Slots 1..3 are
     /// distinct elemental/role abilities.
     pub fn moveset(&self) -> [SpecialAbility; 4] {

@@ -1320,6 +1320,7 @@ def build_lang():
         f"key.{MOD}.special_ability": "Rueda de Acciones y Habilidades [H]",
         f"key.{MOD}.mount_beast": "Montar / Bajar de Compañero",
         f"key.{MOD}.quick_swap": "Cambiar Compañero Rápido",
+        f"key.{MOD}.world_map": "Abrir Mapa Global [N]",
     }
     en = {
         f"itemGroup.{MOD}.{MOD}": "PokeBeasts",
@@ -1375,6 +1376,7 @@ def build_lang():
         f"key.{MOD}.special_ability": "Quick Action & Ability Wheel [H]",
         f"key.{MOD}.mount_beast": "Mount / Dismount Companion",
         f"key.{MOD}.quick_swap": "Quick Swap Companion",
+        f"key.{MOD}.world_map": "Open Global World Map [N]",
     }
     write_json(f"assets/{MOD}/lang/es_es.json", es)
     write_json(f"assets/{MOD}/lang/es_mx.json", es)
