@@ -31,8 +31,9 @@ use crate::net::{
     OP_ACCEPT_TRADE, OP_ATTACK_LOOK, OP_CHALLENGE_DUEL, OP_DECLINE_DUEL, OP_DECLINE_TRADE,
     OP_HEAL_MACHINE_START, OP_MOUNT_INPUT, OP_MOVE_FROM_PC, OP_MOVE_TO_PC, OP_PROPOSE_TRADE,
     OP_RELEASE, OP_RENAME_BEAST, OP_REQUEST_MAP, OP_REQUEST_SYNC, OP_SET_ORDER, OP_SHOP_BUY,
-    OP_SWAP_PARTY, OP_TAG_SWAP, OP_TOGGLE_DEPLOY, OP_TOGGLE_MOUNT, OP_USE_SPECIAL, PAYLOAD_S2C,
-    S2C_HEAL_PROGRESS, S2C_OPEN_HEAL_MACHINE, S2C_OPEN_SHOP,
+    OP_SWAP_PARTY, OP_TAG_SWAP, OP_TOGGLE_DEPLOY, OP_TOGGLE_MOUNT, OP_TOGGLE_SADDLE,
+    OP_USE_SPECIAL, PAYLOAD_S2C, S2C_HEAL_PROGRESS, S2C_OPEN_BEAST_UI, S2C_OPEN_HEAL_MACHINE,
+    S2C_OPEN_SHOP,
 };
 use crate::species::{
     compute_catch_chance, element_of, find_species, is_hostile_mob, BeastTrait, MountKind, Nature,
@@ -90,6 +91,7 @@ pub struct ModKeys {
     pub v_emerald: ItemKey,
     pub v_rotten_flesh: ItemKey,
     pub v_bone: ItemKey,
+    pub v_saddle: ItemKey,
     // Camp blocks
     pub b_oak_planks: BlockKey,
     pub b_cobblestone: BlockKey,
@@ -178,6 +180,7 @@ pub fn init_keys_from_registrar(r: &mut dyn Registrar) {
         v_emerald: r.item_key("minecraft:emerald"),
         v_rotten_flesh: r.item_key("minecraft:rotten_flesh"),
         v_bone: r.item_key("minecraft:bone"),
+        v_saddle: r.item_key("minecraft:saddle"),
         b_oak_planks: r.block_key("minecraft:oak_planks"),
         b_cobblestone: r.block_key("minecraft:cobblestone"),
         b_oak_log: r.block_key("minecraft:oak_log"),
@@ -1934,6 +1937,32 @@ fn toggle_mount(host: &mut dyn ServerHost, player: PlayerRef, slot: usize) {
         }
     }
 
+    // Require an equipped Mount Saddle to ride — if unsaddled, open the PokeBeast Interface directly!
+    let is_saddled = {
+        let mut st = state().lock().unwrap();
+        ensure_player_loaded(host, &mut st, uuid);
+        st.parties
+            .get(&uuid)
+            .and_then(|p| p.get(slot))
+            .is_some_and(|b| b.saddled)
+    };
+    if !is_saddled {
+        send_toast(
+            host,
+            player,
+            0xFFFA_CC15,
+            "🐴 Sin Silla de Montura",
+            "Equipa una Silla en la Interfaz del PokeBeast para montarlo",
+        );
+        sync_player(host, player);
+        let _ = player.send_payload(
+            host,
+            &PayloadId(PAYLOAD_S2C.into()),
+            PayloadBytes(vec![S2C_OPEN_BEAST_UI, slot as u8]),
+        );
+        return;
+    }
+
     // Ensure beast is deployed first
     let active_ent = {
         let st = state().lock().unwrap();
@@ -2755,6 +2784,10 @@ pub fn handle_c2s_payload(host: &mut dyn ServerHost, player: PlayerRef, data: &[
         OP_REQUEST_MAP => {
             send_world_map(host, player);
         }
+        OP_TOGGLE_SADDLE => {
+            let slot = data.get(1).copied().map(usize::from).unwrap_or(0);
+            handle_toggle_saddle(host, player, slot);
+        }
         _ => {}
     }
 }
@@ -2836,16 +2869,29 @@ pub fn on_right_click_custom_item(host: &mut dyn ServerHost, player: PlayerRef, 
         }
     }
 
-    // Beast Saddle: mount deployed beast!
-    if item == keys.saddle {
-        let slot = state()
-            .lock()
-            .unwrap()
-            .active
-            .values()
-            .find(|a| a.owner == uuid)
-            .map_or(0, |a| a.slot);
-        toggle_mount(host, player, slot);
+    // Beast Saddle: if beast already saddled -> mount; otherwise open PokeBeast Interface to equip saddle!
+    if item == keys.saddle || item == keys.v_saddle {
+        let (slot, saddled) = {
+            let mut st = state().lock().unwrap();
+            ensure_player_loaded(host, &mut st, uuid);
+            let sl = st
+                .active
+                .values()
+                .find(|a| a.owner == uuid)
+                .map_or(0, |a| a.slot);
+            let sad = st.parties.get(&uuid).and_then(|p| p.get(sl)).is_some_and(|b| b.saddled);
+            (sl, sad)
+        };
+        if saddled {
+            toggle_mount(host, player, slot);
+        } else {
+            sync_player(host, player);
+            let _ = player.send_payload(
+                host,
+                &PayloadId(PAYLOAD_S2C.into()),
+                PayloadBytes(vec![S2C_OPEN_BEAST_UI, slot as u8]),
+            );
+        }
         return true;
     }
 
@@ -3860,7 +3906,8 @@ pub fn on_level_tick_post(host: &mut dyn ServerHost, level: LevelRef) {
                         .unwrap()
                         .statuses
                         .get(&eid)
-                        .map_or(0, |s| s.mask(now));
+                        .map_or(0, |s| s.mask(now))
+                        | if b.saddled { 0x80 } else { 0 };
                     bars.push(NearbyBarInfo {
                         entity_id: eid,
                         pos: head_pos,
@@ -4778,4 +4825,140 @@ fn send_world_map(host: &mut dyn ServerHost, player: PlayerRef) {
         &PayloadId(PAYLOAD_S2C.into()),
         PayloadBytes(encode_world_map(&pkt)),
     );
+}
+
+// =========================================================================
+// v3.4.1: Saddle Equip / Unequip + Direct PokeBeast Interface Trigger
+// =========================================================================
+
+pub fn on_interact_own_beast(
+    host: &mut dyn ServerHost,
+    player: PlayerRef,
+    target: EntityRef,
+) -> bool {
+    let uuid = player.uuid();
+    let slot_opt = {
+        let st = state().lock().unwrap();
+        st.active
+            .get(&target.id())
+            .filter(|a| a.owner == uuid)
+            .map(|a| a.slot)
+    };
+    let Some(slot) = slot_opt else {
+        return false;
+    };
+    sync_player(host, player);
+    let _ = player.send_payload(
+        host,
+        &PayloadId(PAYLOAD_S2C.into()),
+        PayloadBytes(vec![S2C_OPEN_BEAST_UI, slot as u8]),
+    );
+    true
+}
+
+fn handle_toggle_saddle(host: &mut dyn ServerHost, player: PlayerRef, slot: usize) {
+    let Some(keys) = KEYS.get().copied() else { return };
+    let uuid = player.uuid();
+
+    let cur_info = {
+        let mut st = state().lock().unwrap();
+        ensure_player_loaded(host, &mut st, uuid);
+        st.parties
+            .get(&uuid)
+            .and_then(|p| p.get(slot))
+            .map(|b| (b.saddled, b.name.clone()))
+    };
+    let Some((currently_saddled, bname)) = cur_info else {
+        return;
+    };
+
+    if !currently_saddled {
+        let took = count_and_take_item(host, player, keys.saddle, 1)
+            || count_and_take_item(host, player, keys.v_saddle, 1);
+        if !took {
+            send_toast(
+                host,
+                player,
+                0xFF_F87171,
+                "Necesitas una Silla de Montura",
+                "Lleva una Montura PokeBeast o Silla en tu inventario",
+            );
+            return;
+        }
+        let (snap, ent_opt) = {
+            let mut st = state().lock().unwrap();
+            let ent = st
+                .active
+                .values()
+                .find(|a| a.owner == uuid && a.slot == slot)
+                .map(|a| a.entity);
+            if let Some(p) = st.parties.get_mut(&uuid)
+                && let Some(b) = p.get_mut(slot)
+            {
+                b.saddled = true;
+            }
+            (st.parties.get(&uuid).cloned().unwrap_or_default(), ent)
+        };
+        save_list_disk(host, party_path(uuid), &snap);
+        if let Some(ent) = ent_opt
+            && let Some(lvl) = ent.level(host)
+            && let Some(ep) = ent.position(host)
+        {
+            let _ = lvl.send_particles(
+                host,
+                &ParticleOptions::simple(keys.p_happy),
+                None,
+                [ep[0], ep[1] + 1.1, ep[2]],
+                [0.6, 0.5, 0.6],
+                0.08,
+                18,
+            );
+        }
+        let _ = player.play_sound(host, "minecraft:entity.horse.saddle", SoundSource::Players, 0.9, 1.05);
+        send_toast(
+            host,
+            player,
+            0xFF4A_DE80,
+            &format!("🐴 ¡Silla equipada en {bname}!"),
+            "Ya puedes montarlo con [M] o desde esta interfaz",
+        );
+        sync_player(host, player);
+    } else {
+        // If currently riding this beast, dismount cleanly before removing saddle!
+        let p_ent = player.entity();
+        if let Some(veh) = p_ent.vehicle(host) {
+            let is_this = state()
+                .lock()
+                .unwrap()
+                .active
+                .get(&veh.id())
+                .is_some_and(|a| a.owner == uuid && a.slot == slot);
+            if is_this {
+                let _ = p_ent.stop_riding(host);
+                if let Some(a) = state().lock().unwrap().active.get_mut(&veh.id()) {
+                    a.mounted = false;
+                }
+            }
+        }
+        let snap = {
+            let mut st = state().lock().unwrap();
+            if let Some(p) = st.parties.get_mut(&uuid)
+                && let Some(b) = p.get_mut(slot)
+            {
+                b.saddled = false;
+            }
+            st.parties.get(&uuid).cloned().unwrap_or_default()
+        };
+        save_list_disk(host, party_path(uuid), &snap);
+        give_stack(host, player, keys.saddle, 1);
+        let _ = player.play_sound(host, "minecraft:entity.horse.saddle", SoundSource::Players, 0.85, 0.85);
+        send_toast(
+            host,
+            player,
+            0xFF38_BDF8,
+            &format!("↩ Silla retirada de {bname}"),
+            "Devuelta a tu inventario",
+        );
+        sync_player(host, player);
+    }
 }

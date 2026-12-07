@@ -70,6 +70,8 @@ pub struct BeastEntry {
     pub iv_spd: u8,
     /// True once this beast has evolved at Level 30!
     pub evolved: bool,
+    /// True when a Mount Saddle is equipped on this PokeBeast.
+    pub saddled: bool,
 }
 
 impl BeastEntry {
@@ -130,6 +132,7 @@ impl BeastEntry {
             iv_def: ivs[2].min(15),
             iv_spd: ivs[3].min(15),
             evolved,
+            saddled: false,
         };
         e.recalc_stats();
         e.hp = current_hp.clamp(1.0, e.max_hp);
@@ -260,7 +263,7 @@ impl BeastEntry {
         let clean_name = self.name.replace(['|', '\n', '\r'], " ");
         let clean_var = self.variant.replace(['|', '\n', '\r'], "");
         format!(
-            "{}|{}|{}|{}|{:.1}|{:.1}|{:.2}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+            "{}|{}|{}|{}|{:.1}|{:.1}|{:.2}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
             self.kind,
             clean_name,
             self.level,
@@ -278,6 +281,7 @@ impl BeastEntry {
             self.iv_def,
             self.iv_spd,
             u8::from(self.evolved),
+            u8::from(self.saddled),
         )
     }
 
@@ -316,6 +320,7 @@ impl BeastEntry {
             .get(16)
             .and_then(|s| s.parse::<u8>().ok())
             .map_or(level >= EVOLUTION_LEVEL, |v| v != 0);
+        let saddled = p.get(17).and_then(|s| s.parse::<u8>().ok()).unwrap_or(0) != 0;
         let mut entry = Self {
             kind,
             name,
@@ -335,6 +340,7 @@ impl BeastEntry {
             iv_def,
             iv_spd,
             evolved,
+            saddled,
         };
         entry.recalc_stats();
         Some(entry)

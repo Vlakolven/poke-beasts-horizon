@@ -22,9 +22,10 @@ use crate::net::{
     OP_ATTACK_LOOK, OP_CHALLENGE_DUEL, OP_DECLINE_DUEL, OP_DECLINE_TRADE, OP_HEAL_MACHINE_START,
     OP_MOVE_FROM_PC, OP_MOVE_TO_PC, OP_PROPOSE_TRADE, OP_RELEASE, OP_REQUEST_MAP, OP_REQUEST_SYNC,
     OP_SET_ORDER, OP_SHOP_BUY, OP_SWAP_PARTY, OP_TAG_SWAP, OP_TOGGLE_DEPLOY, OP_TOGGLE_MOUNT,
-    OP_USE_SPECIAL, PAYLOAD_C2S, S2C_ATTACK_ANIM, S2C_CAPTURE_CINEMATIC, S2C_HEAL_PROGRESS,
-    S2C_NEARBY_BARS, S2C_NIGHTFALL_CINEMATIC, S2C_OPEN_HEAL_MACHINE, S2C_OPEN_SHOP, S2C_SOUND_HINT,
-    S2C_SYNC_FULL, S2C_TOAST, S2C_VS_BANNER, S2C_WORLD_MAP,
+    OP_TOGGLE_SADDLE, OP_USE_SPECIAL, PAYLOAD_C2S, S2C_ATTACK_ANIM, S2C_CAPTURE_CINEMATIC,
+    S2C_HEAL_PROGRESS, S2C_NEARBY_BARS, S2C_NIGHTFALL_CINEMATIC, S2C_OPEN_BEAST_UI,
+    S2C_OPEN_HEAL_MACHINE, S2C_OPEN_SHOP, S2C_SOUND_HINT, S2C_SYNC_FULL, S2C_TOAST, S2C_VS_BANNER,
+    S2C_WORLD_MAP,
 };
 use crate::server::{build_variant_nbt, ModKeys, KEYS, SHOP_OFFERS};
 use crate::species::{find_species, MountKind, StatusKind, SPECIES};
@@ -45,6 +46,7 @@ pub enum ScreenMode {
     RadialWheel,
     Shop,
     WorldMap,
+    BeastSheet,
 }
 
 #[derive(Clone, Debug)]
@@ -98,6 +100,17 @@ pub fn entity_tint_override(entity_id: u32) -> Option<u32> {
     } else {
         None
     }
+}
+
+/// Lock-free saddle lookup called by `render3d.rs` to draw the 3D saddle on saddled PokeBeasts!
+pub fn is_entity_saddled(entity_id: u32) -> bool {
+    let Ok(cs) = state().try_lock() else {
+        return false;
+    };
+    cs.nearby_bars
+        .iter()
+        .find(|b| b.entity_id == entity_id)
+        .is_some_and(|b| (b.status_mask & 0x80) != 0)
 }
 
 /// Lock-free 3D attack animation lookup called by `render3d.rs`.
@@ -204,6 +217,8 @@ pub struct ClientState {
     toast: Option<Toast>,
     pub open_shop_queued: bool,
     pub open_map_queued: bool,
+    pub open_beast_ui_queued: Option<u8>,
+    pub beast_sheet_slot: usize,
     pub attack_anims: HashMap<u32, (u8, u64, u64)>,
     pub prefs_loaded: bool,
     pub prefs_dirty: bool,
@@ -261,6 +276,8 @@ impl Default for ClientState {
             toast: None,
             open_shop_queued: false,
             open_map_queued: false,
+            open_beast_ui_queued: None,
+            beast_sheet_slot: 0,
             attack_anims: HashMap::new(),
             prefs_loaded: false,
             prefs_dirty: false,
@@ -398,6 +415,11 @@ pub fn handle_s2c_payload(data: &[u8]) {
                 cs.world_map = Some(pkt);
             }
         }
+        S2C_OPEN_BEAST_UI => {
+            let slot = data.get(1).copied().unwrap_or(0);
+            cs.open_beast_ui_queued = Some(slot);
+            cs.queue_sound("poke_beasts:ui.open", 0.55, 1.08);
+        }
         S2C_TOAST => {
             if let Some((color, title, subtitle)) = decode_toast(data) {
                 let exp = cs.tick + 76;
@@ -421,6 +443,7 @@ pub fn on_client_tick(host: &mut dyn ClientHost) {
     let mut open_heal = false;
     let mut open_shop = false;
     let mut open_map = false;
+    let mut open_beast_ui = false;
     let mut close_now = false;
     let mut need_load_prefs = false;
     let mut save_prefs_snap: Option<(u8, u8, Vec<MapMarker>)> = None;
@@ -518,6 +541,12 @@ pub fn on_client_tick(host: &mut dyn ClientHost) {
             open_map = true;
             send_list.push(vec![OP_REQUEST_MAP]);
         }
+        if let Some(sl) = cs.open_beast_ui_queued.take() {
+            cs.beast_sheet_slot = usize::from(sl);
+            cs.selected_slot = usize::from(sl);
+            cs.screen_mode = ScreenMode::BeastSheet;
+            open_beast_ui = true;
+        }
         if cs.tick.is_multiple_of(40) {
             let now = cs.tick;
             cs.attack_anims.retain(|_, &mut (_, _, end)| now < end);
@@ -546,7 +575,7 @@ pub fn on_client_tick(host: &mut dyn ClientHost) {
     if close_now {
         host.mod_screen_close(crate::ID);
     }
-    if open_main || open_heal || open_shop || open_map {
+    if open_main || open_heal || open_shop || open_map || open_beast_ui {
         let _ = host.mod_screen_open(crate::ID);
         send_list.push(vec![OP_REQUEST_SYNC]);
     }
@@ -1378,8 +1407,8 @@ fn render_floating_health_bars(
             batch.text(&bar.alert, [sx - aw * 0.5 + 6.0, y - 11.2], COL_GOLD, true);
         }
 
-        // Combat status pills (Burn / Freeze / Paralyze / Bleed)
-        if bar.status_mask != 0 {
+        // Combat status pills (Burn / Freeze / Paralyze / Bleed — ignore bit 7 which encodes saddled!)
+        if (bar.status_mask & 0x0F) != 0 {
             let mut pills = Vec::new();
             for st_kind in StatusKind::ALL {
                 if (bar.status_mask & st_kind.bit()) != 0 {
@@ -1733,6 +1762,10 @@ pub fn render_screen_post(host: &dyn ClientHost, batch: &mut dyn DrawContext, mo
         render_world_map_screen(batch, sw, sh, mouse, &cs);
         return;
     }
+    if mode == ScreenMode::BeastSheet {
+        render_beast_sheet_screen(batch, sw, sh, mouse, &cs);
+        return;
+    }
 
     batch.fill_gradient([0.0, 0.0, sw, sh], 0xC604_0710, 0xDA0A_0F20);
 
@@ -1929,7 +1962,14 @@ fn render_tab_team(
             in_rect(mouse, b_dep),
             !b.is_fainted(),
         );
-        draw_round_btn(batch, b_mnt, "Montar [M]", COL_CYAN, in_rect(mouse, b_mnt), !b.is_fainted());
+        draw_round_btn(
+            batch,
+            b_mnt,
+            if b.saddled { "🐎 Montar [M]" } else { "🐴 Poner Silla" },
+            if b.saddled { COL_CYAN } else { COL_GOLD },
+            in_rect(mouse, b_mnt),
+            !b.is_fainted(),
+        );
 
         let b_atk = [rx + 7.0, r2, ow, rh];
         let b_def = [rx + 11.0 + ow, r2, ow, rh];
@@ -1955,10 +1995,15 @@ fn render_tab_team(
             draw_round_btn(batch, b_l, &format!("⇄ {}", trunc(peer, 9)), COL_CYAN, in_rect(mouse, b_l), true);
             draw_round_btn(batch, b_r, &format!("⚔ {}", trunc(peer, 9)), COL_VIOLET, in_rect(mouse, b_r), true);
         } else {
-            draw_round_box(batch, [rx + 7.0, r4, rw - 14.0, rh], 5.0, 0xAA0C_1A24, Some(0x664A_DE80));
-            let msg = "✚ Curación exclusiva en Máquina de Curación";
-            let mw = batch.text_width(msg);
-            batch.text(msg, [rx + (rw - mw) * 0.5, r4 + (rh - 8.0) * 0.5], COL_EMERALD, false);
+            let b_sheet = [rx + 7.0, r4, rw - 14.0, rh];
+            draw_round_btn(
+                batch,
+                b_sheet,
+                if b.saddled { "🐴 Ficha y Montura (Silla ✓)" } else { "🐴 Abrir Interfaz / Equipar Silla" },
+                COL_GOLD,
+                in_rect(mouse, b_sheet),
+                true,
+            );
         }
     } else {
         batch.text("¡Lanza una Esfera a un animal o monstruo!", [rx + 14.0, by + 66.0], COL_CYAN, true);
@@ -2662,6 +2707,9 @@ pub fn on_screen_mouse_pressed(mouse: [f32; 2], button: i32) -> bool {
     if cs.screen_mode == ScreenMode::WorldMap {
         return handle_world_map_click(&mut cs, sw, sh, mouse, button);
     }
+    if cs.screen_mode == ScreenMode::BeastSheet {
+        return handle_beast_sheet_click(&mut cs, sw, sh, mouse, button);
+    }
     if button != 0 {
         return false;
     }
@@ -2820,9 +2868,15 @@ pub fn on_screen_mouse_pressed(mouse: [f32; 2], button: i32) -> bool {
                 return true;
             }
             if in_rect(mouse, b_mnt) {
-                cs.queued_c2s.push(vec![OP_TOGGLE_MOUNT, sel_u8]);
-                cs.queue_sound("poke_beasts:fx.smash_deploy", 0.60, 1.1);
-                cs.close_screen_queued = true;
+                if cs.party.get(cs.selected_slot).is_some_and(|b| b.saddled) {
+                    cs.queued_c2s.push(vec![OP_TOGGLE_MOUNT, sel_u8]);
+                    cs.queue_sound("poke_beasts:fx.smash_deploy", 0.60, 1.1);
+                    cs.close_screen_queued = true;
+                } else {
+                    cs.beast_sheet_slot = cs.selected_slot;
+                    cs.screen_mode = ScreenMode::BeastSheet;
+                    cs.queue_sound("poke_beasts:ui.open", 0.55, 1.08);
+                }
                 return true;
             }
             let b_atk = [rx + 7.0, r2, ow, rh];
@@ -2888,6 +2942,14 @@ pub fn on_screen_mouse_pressed(mouse: [f32; 2], button: i32) -> bool {
                 if in_rect(mouse, b_r) {
                     cs.queued_c2s.push(vec![OP_CHALLENGE_DUEL, 0]);
                     cs.queue_sound("poke_beasts:ui.click", 0.60, 1.15);
+                    return true;
+                }
+            } else {
+                let b_sheet = [rx + 7.0, r4, rw - 14.0, rh];
+                if in_rect(mouse, b_sheet) {
+                    cs.beast_sheet_slot = cs.selected_slot;
+                    cs.screen_mode = ScreenMode::BeastSheet;
+                    cs.queue_sound("poke_beasts:ui.open", 0.55, 1.08);
                     return true;
                 }
             }
@@ -3088,6 +3150,7 @@ struct ClientStateRender {
     map_filter_mask: u8,
     marker_kind_sel: u8,
     markers: Vec<MapMarker>,
+    beast_sheet_slot: usize,
 }
 
 impl ClientState {
@@ -3130,6 +3193,7 @@ impl ClientState {
             map_filter_mask: self.map_filter_mask,
             marker_kind_sel: self.marker_kind_sel,
             markers: self.markers.clone(),
+            beast_sheet_slot: self.beast_sheet_slot,
         }
     }
 }
@@ -3756,6 +3820,264 @@ fn handle_world_map_click(cs: &mut ClientState, sw: f32, sh: f32, mouse: [f32; 2
             cs.queue_sound("poke_beasts:ui.close", 0.5, 1.0);
             return true;
         }
+    }
+    true
+}
+
+// =========================================================================
+// v3.4.1: Dedicated PokeBeast Interface (Saddle Equipment Slot + Full Sheet)
+// =========================================================================
+
+fn beast_sheet_rect(sw: f32, sh: f32) -> [f32; 4] {
+    let sc = ui_scale();
+    let pw = ((428.0 * sc).min(sw - 14.0)).clamp(340.0, sw - 14.0);
+    let ph = ((236.0 * sc).min(sh - 14.0)).clamp(194.0, sh - 14.0);
+    [(sw - pw) * 0.5, (sh - ph) * 0.5, pw, ph]
+}
+
+fn render_beast_sheet_screen(
+    batch: &mut dyn DrawContext,
+    sw: f32,
+    sh: f32,
+    mouse: [f32; 2],
+    cs: &ClientStateRender,
+) {
+    batch.fill_gradient([0.0, 0.0, sw, sh], 0xBE04_0710, 0xD80A_1020);
+    let p = beast_sheet_rect(sw, sh);
+    let slot = cs.beast_sheet_slot.min(cs.party.len().saturating_sub(1));
+    let Some(b) = cs.party.get(slot) else {
+        draw_round_box(batch, p, 10.0, COL_SURFACE, Some(COL_CYAN));
+        batch.text("Sin PokeBeast seleccionado", [p[0] + 18.0, p[1] + 24.0], COL_TEXT, true);
+        return;
+    };
+
+    let el = b.element();
+    let ac = if b.shiny || b.evolved { COL_GOLD } else { el.color() };
+    draw_round_box(batch, p, 10.0, COL_SURFACE, Some(ac));
+
+    // Top Header
+    let star = if b.shiny || b.evolved { "★ " } else { "" };
+    let evo_txt = if b.evolved { " · EVOLUCIONADO" } else { "" };
+    batch.text(
+        &format!("✦ INTERFAZ DEL POKEBEAST — {star}{} (Nv.{}){evo_txt}", b.name, b.level),
+        [p[0] + 12.0, p[1] + 9.0],
+        ac,
+        true,
+    );
+    let back_r = [p[0] + p[2] - 74.0, p[1] + 6.0, 46.0, 17.0];
+    let close_r = [p[0] + p[2] - 25.0, p[1] + 6.0, 18.0, 17.0];
+    draw_round_btn(batch, back_r, "← Menú", COL_CYAN, in_rect(mouse, back_r), true);
+    draw_round_btn(batch, close_r, "×", COL_CRIMSON, in_rect(mouse, close_r), true);
+
+    // Left 3D Live Model Showcase + HP/XP Bars
+    let lw = (p[2] * 0.34).clamp(116.0, 150.0);
+    let view_r = [p[0] + 10.0, p[1] + 28.0, lw, p[3] - 74.0];
+    draw_round_box(batch, view_r, 8.0, 0xEE06_0C18, Some(ac));
+    let sp_sc = find_species(&b.kind).map_or(22.0, |s| s.gui_scale) * (view_r[3] / 108.0);
+    let _ = batch.entity(
+        &make_gui_entity(&b.kind, &b.variant),
+        GuiEntityView::new(
+            [view_r[0], view_r[1], view_r[0] + view_r[2], view_r[1] + view_r[3]],
+            sp_sc,
+            0.08,
+            GuiEntityLook::At(mouse),
+        ),
+    );
+    batch.text(el.label(), [view_r[0] + 7.0, view_r[1] + 6.0], el.color(), true);
+    batch.text(b.mount_kind().label(), [view_r[0] + 7.0, view_r[1] + view_r[3] - 12.0], COL_MUTED, false);
+
+    // HP & XP bars under 3D showcase
+    let hy = view_r[1] + view_r[3] + 6.0;
+    let hp_r = (b.hp / b.max_hp.max(1.0)).clamp(0.0, 1.0);
+    draw_round_bar(batch, [view_r[0], hy, lw, 10.0], hp_r, if b.is_fainted() { COL_CRIMSON } else { COL_EMERALD });
+    let hp_lbl = format!("HP {:.0}/{:.0}", b.hp, b.max_hp);
+    let hlw = batch.text_width(&hp_lbl);
+    batch.text(&hp_lbl, [view_r[0] + (lw - hlw) * 0.5, hy + 1.0], 0xFFFF_FFFF, true);
+
+    let xp_r = (b.xp as f32 / b.xp_to_next().max(1) as f32).clamp(0.0, 1.0);
+    draw_round_bar(batch, [view_r[0], hy + 14.0, lw, 6.0], xp_r, COL_CYAN);
+    batch.text(&format!("XP {}/{}", b.xp, b.xp_to_next()), [view_r[0] + 2.0, hy + 23.0], COL_MUTED, false);
+
+    // Right Column: Equipment / Saddle Slot Card + Controls + Full Characteristics & Moves
+    let rx = p[0] + lw + 18.0;
+    let rw = p[2] - lw - 28.0;
+    let top_y = p[1] + 28.0;
+
+    // 1) Dedicated Saddle Equipment Card!
+    let eq_r = [rx, top_y, rw, 54.0];
+    draw_round_box(batch, eq_r, 8.0, COL_CARD, Some(if b.saddled { COL_EMERALD } else { COL_GOLD }));
+    batch.text("EQUIPAMIENTO DE MONTURA", [rx + 8.0, top_y + 5.0], COL_GOLD, true);
+
+    // Visual Saddle Equipment Slot (32x32 square slot with real Saddle icon when equipped!)
+    let slot_r = [rx + 8.0, top_y + 16.0, 32.0, 32.0];
+    draw_round_box(
+        batch,
+        slot_r,
+        6.0,
+        if b.saddled { 0xEE0F_2A22 } else { 0xEE09_0E1C },
+        Some(if b.saddled { COL_EMERALD } else { COL_BORDER }),
+    );
+    if b.saddled {
+        if let Some(keys) = KEYS.get().copied() {
+            let _ = batch.item(keys.saddle, [slot_r[0] + 4.0, slot_r[1] + 4.0], 24.0);
+        }
+    } else {
+        batch.text("SILLA", [slot_r[0] + 4.0, slot_r[1] + 12.0], COL_MUTED, false);
+    }
+
+    let sx = rx + 48.0;
+    let sw_btn = (rw - 56.0).max(80.0);
+    batch.text(
+        if b.saddled { "✓ Silla de Montura Equipada" } else { "Vacío — Sin Silla de Montura" },
+        [sx, top_y + 16.0],
+        if b.saddled { COL_EMERALD } else { COL_MUTED },
+        true,
+    );
+    let saddle_btn = [sx, top_y + 29.0, sw_btn * 0.52 - 3.0, 19.0];
+    let mount_btn = [sx + sw_btn * 0.52 + 2.0, top_y + 29.0, sw_btn * 0.48 - 2.0, 19.0];
+    draw_round_btn(
+        batch,
+        saddle_btn,
+        if b.saddled { "↩ Quitar Silla" } else { "🐴 Equipar Silla" },
+        if b.saddled { COL_ORANGE } else { COL_GOLD },
+        in_rect(mouse, saddle_btn),
+        true,
+    );
+    draw_round_btn(
+        batch,
+        mount_btn,
+        "🐎 Montar [M]",
+        COL_EMERALD,
+        in_rect(mouse, mount_btn),
+        b.saddled && !b.is_fainted(),
+    );
+
+    // 2) Quick Orders & Deploy Row
+    let ord_y = top_y + 59.0;
+    let qw = (rw - 9.0) / 4.0;
+    let b_dep = [rx, ord_y, qw, 18.0];
+    let b_atk = [rx + qw + 3.0, ord_y, qw, 18.0];
+    let b_def = [rx + (qw + 3.0) * 2.0, ord_y, qw, 18.0];
+    let b_sty = [rx + (qw + 3.0) * 3.0, ord_y, qw, 18.0];
+    draw_round_btn(batch, b_dep, if b.active { "Guardar" } else { "Sacar" }, COL_CYAN, in_rect(mouse, b_dep), !b.is_fainted());
+    draw_round_btn(batch, b_atk, "⚔ Atq", COL_CRIMSON, b.order == BeastOrder::Attack || in_rect(mouse, b_atk), true);
+    draw_round_btn(batch, b_def, "🛡 Def", COL_CYAN, b.order == BeastOrder::Defend || in_rect(mouse, b_def), true);
+    draw_round_btn(batch, b_sty, "✋ Quieto", COL_GOLD, b.order == BeastOrder::Stay || in_rect(mouse, b_sty), true);
+
+    // 3) Full Characteristics, IVs, Evolution & 4 Abilities Card
+    let info_y = ord_y + 23.0;
+    let info_h = (p[1] + p[3] - info_y - 10.0).max(60.0);
+    draw_round_box(batch, [rx, info_y, rw, info_h], 8.0, COL_CARD, Some(COL_BORDER));
+    batch.text(
+        &format!("Naturaleza: {}  ·  Rasgo: {} ({})", b.nature.label(), b.trait_kind.label(), b.trait_kind.desc()),
+        [rx + 8.0, info_y + 6.0],
+        COL_TEXT,
+        false,
+    );
+    batch.text(
+        &format!("IVs [{}]  HP:{}  ATQ:{}  DEF:{}  VEL:{}  ·  ATQ {:.1}", b.iv_grade(), b.iv_hp, b.iv_atk, b.iv_def, b.iv_spd, b.atk),
+        [rx + 8.0, info_y + 17.0],
+        COL_CYAN,
+        true,
+    );
+    if let Some(sp) = find_species(&b.kind) {
+        let evo_info = if b.evolved {
+            format!("★ Evolución Nv.{EVOLUTION_LEVEL}: {} (Activa)", sp.evolved_name())
+        } else {
+            format!("Evolución al Nv.{EVOLUTION_LEVEL}: {}", sp.evolved_name())
+        };
+        batch.text(&evo_info, [rx + 8.0, info_y + 28.0], COL_VIOLET, false);
+
+        // 4 Moves 2x2 grid
+        let ms = sp.moveset();
+        let mw = (rw - 22.0) * 0.5;
+        for (mi, ab) in ms.iter().enumerate() {
+            let col_i = (mi % 2) as f32;
+            let row_i = (mi / 2) as f32;
+            let mx = rx + 8.0 + col_i * (mw + 6.0);
+            let my = info_y + 40.0 + row_i * 15.0;
+            if my + 12.0 <= info_y + info_h {
+                draw_capsule_shape(batch, [mx, my + 2.0, 3.0, 9.0], ab.color());
+                batch.text(&format!("[{}] {}", mi + 1, ab.name()), [mx + 6.0, my + 2.0], ab.color(), true);
+            }
+        }
+    }
+}
+
+fn handle_beast_sheet_click(
+    cs: &mut ClientState,
+    sw: f32,
+    sh: f32,
+    mouse: [f32; 2],
+    button: i32,
+) -> bool {
+    if button != 0 {
+        return true;
+    }
+    let p = beast_sheet_rect(sw, sh);
+    let back_r = [p[0] + p[2] - 74.0, p[1] + 6.0, 46.0, 17.0];
+    let close_r = [p[0] + p[2] - 25.0, p[1] + 6.0, 18.0, 17.0];
+    if in_rect(mouse, back_r) {
+        cs.screen_mode = ScreenMode::Main;
+        cs.queue_sound("poke_beasts:ui.tab", 0.5, 1.0);
+        return true;
+    }
+    if in_rect(mouse, close_r) {
+        cs.queue_sound("poke_beasts:ui.close", 0.5, 1.0);
+        cs.close_screen_queued = true;
+        return true;
+    }
+
+    let slot = cs.beast_sheet_slot.min(cs.party.len().saturating_sub(1));
+    let slot_u8 = slot as u8;
+    let lw = (p[2] * 0.34).clamp(116.0, 150.0);
+    let rx = p[0] + lw + 18.0;
+    let rw = p[2] - lw - 28.0;
+    let top_y = p[1] + 28.0;
+    let slot_r = [rx + 8.0, top_y + 16.0, 32.0, 32.0];
+    let sx = rx + 48.0;
+    let sw_btn = (rw - 56.0).max(80.0);
+    let saddle_btn = [sx, top_y + 29.0, sw_btn * 0.52 - 3.0, 19.0];
+    let mount_btn = [sx + sw_btn * 0.52 + 2.0, top_y + 29.0, sw_btn * 0.48 - 2.0, 19.0];
+
+    // Clicking either the visual Saddle Slot OR the "Equipar/Quitar Silla" button toggles the saddle!
+    if in_rect(mouse, saddle_btn) || in_rect(mouse, slot_r) {
+        cs.queued_c2s.push(vec![OP_TOGGLE_SADDLE, slot_u8]);
+        cs.queue_sound("poke_beasts:ui.click", 0.65, 1.12);
+        return true;
+    }
+    if in_rect(mouse, mount_btn) && cs.party.get(slot).is_some_and(|b| b.saddled && !b.is_fainted()) {
+        cs.queued_c2s.push(vec![OP_TOGGLE_MOUNT, slot_u8]);
+        cs.queue_sound("poke_beasts:fx.smash_deploy", 0.6, 1.1);
+        cs.close_screen_queued = true;
+        return true;
+    }
+
+    let ord_y = top_y + 59.0;
+    let qw = (rw - 9.0) / 4.0;
+    let b_dep = [rx, ord_y, qw, 18.0];
+    let b_atk = [rx + qw + 3.0, ord_y, qw, 18.0];
+    let b_def = [rx + (qw + 3.0) * 2.0, ord_y, qw, 18.0];
+    let b_sty = [rx + (qw + 3.0) * 3.0, ord_y, qw, 18.0];
+    if in_rect(mouse, b_dep) {
+        cs.queued_c2s.push(vec![OP_TOGGLE_DEPLOY, slot_u8]);
+        cs.queue_sound("poke_beasts:ui.click", 0.55, 1.05);
+        return true;
+    }
+    if in_rect(mouse, b_atk) {
+        cs.queued_c2s.push(vec![OP_SET_ORDER, slot_u8, BeastOrder::Attack as u8]);
+        cs.queue_sound("poke_beasts:ui.click", 0.55, 1.1);
+        return true;
+    }
+    if in_rect(mouse, b_def) {
+        cs.queued_c2s.push(vec![OP_SET_ORDER, slot_u8, BeastOrder::Defend as u8]);
+        cs.queue_sound("poke_beasts:ui.click", 0.55, 1.0);
+        return true;
+    }
+    if in_rect(mouse, b_sty) {
+        cs.queued_c2s.push(vec![OP_SET_ORDER, slot_u8, BeastOrder::Stay as u8]);
+        cs.queue_sound("poke_beasts:ui.click", 0.55, 0.9);
+        return true;
     }
     true
 }

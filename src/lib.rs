@@ -179,7 +179,7 @@ impl Hooks for PokeBeastsMod {
         if event.hand != Hand::Main {
             return None;
         }
-        // Right-clicking a Camp Nurse or Camp Merchant works even with an empty hand!
+        // Right-clicking a Camp Nurse, Camp Merchant, or your own deployed PokeBeast works with any/empty hand!
         if let Some(target) = shost.entity(event.entity as u32)
             && let Some(t_pos) = target.position(shost)
             && let Some(player) = shost
@@ -193,15 +193,23 @@ impl Hooks for PokeBeastsMod {
                 })
                 .min_by(|a, b| a.0.total_cmp(&b.0))
                 .map(|(_, p)| p)
-            && server::on_interact_camp_npc(shost, player, target)
         {
-            return Some(InteractionResult::SuccessServer);
+            if server::on_interact_camp_npc(shost, player, target) {
+                return Some(InteractionResult::SuccessServer);
+            }
+            let holding_consumable = event.stack.as_ref().is_some_and(|st| {
+                let it = st.item();
+                it == keys.xp_candy || server::is_affinity_treat(&keys, it)
+            });
+            if !holding_consumable && server::on_interact_own_beast(shost, player, target) {
+                return Some(InteractionResult::SuccessServer);
+            }
         }
         let stack = event.stack?;
         let item = stack.item();
 
-        // Allow right-clicking your deployed beast with Saddle (mount), XP Candy, or Affinity Treats!
-        if item == keys.saddle || item == keys.xp_candy || server::is_affinity_treat(&keys, item) {
+        // Allow right-clicking your deployed beast with XP Candy or Affinity Treats!
+        if item == keys.xp_candy || server::is_affinity_treat(&keys, item) {
             let target = shost.entity(event.entity as u32)?;
             let t_pos = target.position(shost)?;
             let player = shost
@@ -617,12 +625,14 @@ mod tests {
         assert!(entry.evolved);
         assert!(entry.max_hp > hp_before * 1.25);
 
-        // Save-file roundtrip preserves trait, IVs and evolved state
+        // Save-file roundtrip preserves trait, IVs, evolved and saddled state
+        entry.saddled = true;
         let line = entry.serialize_line();
         let back = BeastEntry::parse_line(&line).expect("parse v34 line");
         assert_eq!(back.trait_kind, BeastTrait::ElementalFury);
         assert_eq!([back.iv_hp, back.iv_atk, back.iv_def, back.iv_spd], [15, 14, 12, 13]);
         assert!(back.evolved);
+        assert!(back.saddled);
 
         // WorldMapPacket wire roundtrip
         let map = WorldMapPacket {

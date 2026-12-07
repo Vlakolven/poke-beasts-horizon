@@ -1295,6 +1295,39 @@ impl EntityRenderer for CreatureRenderer {
             }
         }
 
+        // Visible 3D leather & gold saddle perched cleanly on the back of saddled custom PokeBeasts!
+        if crate::ui::is_entity_saddled(entity.id) {
+            let saddle_y: f32 = match self.shape {
+                CreatureShape::Giraffe => 27.6,
+                CreatureShape::Elephant => 32.4,
+                CreatureShape::Rhino => 24.8,
+                CreatureShape::ForestBear => 22.4,
+                CreatureShape::CrystalDragon => 21.8 + idle_bob,
+                CreatureShape::StormGriffin => 20.4 + idle_bob,
+                CreatureShape::MagmaDrake => 19.8 + idle_bob,
+                CreatureShape::Lion => 19.0,
+                CreatureShape::Tiger => 18.4,
+                CreatureShape::Orca => 17.2 + idle_bob,
+                CreatureShape::Phoenix => 16.8 + idle_bob,
+                CreatureShape::Eagle => 15.6 + idle_bob,
+                CreatureShape::Shark => 14.6 + idle_bob,
+                CreatureShape::Capybara => 14.4,
+                CreatureShape::ArcticFox => 13.6,
+                CreatureShape::Crocodile => 10.6,
+                CreatureShape::Gorilla => 24.5,
+                CreatureShape::Penguin => 15.0,
+                CreatureShape::ShadowStalker => 31.8,
+                CreatureShape::FrostGolem => 33.8,
+            };
+            let leather = "poke_beasts:block/mob_bear_fur";
+            // Main saddle cushion + raised pommel & cantle + golden buckle straps!
+            draw_box(draw, [-4.8, saddle_y - 0.6, -4.4], [4.8, saddle_y + 1.3, 4.4], leather, 0xCC7744);
+            draw_box(draw, [-4.0, saddle_y + 1.1, -4.4], [4.0, saddle_y + 2.5, -2.8], leather, 0x994422);
+            draw_box(draw, [-4.0, saddle_y + 1.1, 2.8], [4.0, saddle_y + 2.3, 4.4], leather, 0x994422);
+            draw_box(draw, [-5.3, saddle_y - 4.2, -1.0], [-4.5, saddle_y + 0.6, 1.0], gold_flame, 0xFFFFFF);
+            draw_box(draw, [4.5, saddle_y - 4.2, -1.0], [5.3, saddle_y + 0.6, 1.0], gold_flame, 0xFFFFFF);
+        }
+
         draw.pop();
         Ok(())
     }

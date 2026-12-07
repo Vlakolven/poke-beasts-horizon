@@ -29,6 +29,7 @@ pub const OP_DECLINE_DUEL: u8 = 20;    // []
 pub const OP_TAG_SWAP: u8 = 21;        // [target_slot] instant combat recall + deploy!
 pub const OP_SHOP_BUY: u8 = 22;        // [offer_idx] buy/sell at Camp Merchant
 pub const OP_REQUEST_MAP: u8 = 23;     // [] request live global world map blips
+pub const OP_TOGGLE_SADDLE: u8 = 24;   // [slot] equip or unequip Mount Saddle on PokeBeast
 
 // Mount input bitflags
 pub const MFLAG_FWD: u8 = 1 << 0;
@@ -52,6 +53,7 @@ pub const S2C_SOUND_HINT: u8 = 9;
 pub const S2C_ATTACK_ANIM: u8 = 10;
 pub const S2C_OPEN_SHOP: u8 = 11;
 pub const S2C_WORLD_MAP: u8 = 12;
+pub const S2C_OPEN_BEAST_UI: u8 = 13;  // [slot] opens dedicated PokeBeast Equipment/Saddle UI
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
@@ -286,7 +288,10 @@ fn encode_beast(buf: &mut Vec<u8>, b: &BeastEntry) {
     put_f32(buf, b.max_hp);
     put_f32(buf, b.atk);
     put_u8(buf, b.order as u8);
-    let flags = u8::from(b.active) | (u8::from(b.shiny) << 1) | (u8::from(b.evolved) << 2);
+    let flags = u8::from(b.active)
+        | (u8::from(b.shiny) << 1)
+        | (u8::from(b.evolved) << 2)
+        | (u8::from(b.saddled) << 3);
     put_u8(buf, flags);
     put_u8(buf, b.nature as u8);
     put_str(buf, &b.variant);
@@ -308,6 +313,7 @@ fn decode_beast(data: &[u8], i: &mut usize) -> Option<BeastEntry> {
     let active = (flags & 1) != 0;
     let shiny = (flags & 2) != 0;
     let evolved = (flags & 4) != 0;
+    let saddled = (flags & 8) != 0;
     let nature = Nature::from_u8(get_u8(data, i)?);
     let variant = get_str(data, i)?;
     let trait_kind = BeastTrait::from_u8(get_u8(data, i)?);
@@ -332,6 +338,7 @@ fn decode_beast(data: &[u8], i: &mut usize) -> Option<BeastEntry> {
         iv_def: iv2 & 0x0F,
         iv_spd: (iv2 >> 4) & 0x0F,
         evolved,
+        saddled,
     })
 }
 
