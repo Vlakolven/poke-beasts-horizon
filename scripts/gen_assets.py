@@ -3,6 +3,7 @@
 custom Healing Machine block, weapons, trainer armor sets, and crisp 16x16 pixel-art PNGs."""
 
 import json
+import math
 import os
 import struct
 import zlib
@@ -61,145 +62,323 @@ def clamp_u8(v: float) -> int:
     return 0 if v < 0 else (255 if v > 255 else int(v))
 
 
-def solid_tex(base, accent=None, pattern="noise", eye=None, mouth=None):
-    """Create a rich 32x32 artist-shaded organic creature texture (2x crispness on Horizon 64px atlas!)."""
+def _blend_px(grid, x: int, y: int, rgba, alpha: float = 1.0):
+    sz = len(grid)
+    if 0 <= x < sz and 0 <= y < sz:
+        sr, sg, sb = rgba[0], rgba[1], rgba[2]
+        if alpha >= 0.99:
+            grid[y][x] = (clamp_u8(sr), clamp_u8(sg), clamp_u8(sb), 255)
+        else:
+            dr, dg, db, _ = grid[y][x]
+            grid[y][x] = (
+                clamp_u8(dr * (1.0 - alpha) + sr * alpha),
+                clamp_u8(dg * (1.0 - alpha) + sg * alpha),
+                clamp_u8(db * (1.0 - alpha) + sb * alpha),
+                255,
+            )
+
+
+def _draw_ellipse(grid, cx: float, cy: float, rx: float, ry: float, col, alpha: float = 1.0):
+    sz = len(grid)
+    x0, x1 = max(0, int(cx - rx - 1)), min(sz, int(cx + rx + 2))
+    y0, y1 = max(0, int(cy - ry - 1)), min(sz, int(cy + ry + 2))
+    for y in range(y0, y1):
+        for x in range(x0, x1):
+            d = ((x - cx) / max(rx, 0.1)) ** 2 + ((y - cy) / max(ry, 0.1)) ** 2
+            if d <= 1.0:
+                cov = min(1.0, (1.0 - d) * 3.5) * alpha
+                _blend_px(grid, x, y, col, cov)
+
+
+def solid_tex(base, accent=None, pattern="noise", eye=None, face_style=None):
+    """Create a rich 64x64 artist-shaded organic creature texture (1:1 native Horizon 64px atlas!)."""
     r0, g0, b0 = base
-    ar, ag, ab = accent if accent else (max(0, r0 - 34), max(0, g0 - 34), max(0, b0 - 34))
-    sz = 32
+    ar, ag, ab = accent if accent else (max(0, r0 - 36), max(0, g0 - 36), max(0, b0 - 36))
+    sz = 64
+    # Precomputed organic Voronoi cell centers for realistic reticulated giraffe patches
+    giraffe_pts = (
+        (10, 9), (28, 7), (47, 10), (59, 18),
+        (18, 24), (38, 22), (8, 36), (27, 40),
+        (48, 36), (14, 54), (35, 56), (55, 53),
+    )
     grid = []
     for y in range(sz):
         row = []
-        # Soft vertical ambient occlusion + top-light shading
         vy = y / (sz - 1)
-        shade = 1.10 - 0.24 * vy
+        # Soft directional top-lighting + warm ambient occlusion near bottom
+        shade = 1.12 - 0.25 * vy
         for x in range(sz):
-            vx = abs(x - 15.5) / 15.5
-            edge_ao = 1.0 - 0.14 * (vx * vx)
+            vx = abs(x - 31.5) / 31.5
+            edge_ao = 1.0 - 0.13 * (vx * vx)
             s = shade * edge_ao
-            # Multi-frequency organic fur/skin grain
-            h1 = (((x * 37 + y * 73 + x * y * 13) ^ (x * 11)) % 17) - 8
-            h2 = (((x // 2) * 29 + (y // 2) * 53) % 13) - 6
-            grain = (h1 * 0.45 + h2 * 0.55)
+
+            # Multi-scale brush / fur stroke grain (elongated vertically for realistic fur/feather flow)
+            h1 = (((x * 37 + (y // 2) * 73 + x * y * 7) ^ (x * 13)) % 15) - 7
+            h2 = (((x // 3) * 29 + (y // 4) * 53) % 13) - 6
+            grain = h1 * 0.42 + h2 * 0.58
             r, g, b = r0 * s + grain, g0 * s + grain, b0 * s + grain
 
-            if pattern == "spots":
-                # Organic rounded giraffe rosettes with darker core!
-                for cx, cy, rad in ((6, 6, 3.3), (18, 5, 3.6), (27, 8, 3.1), (11, 15, 3.8), (23, 17, 3.5), (5, 24, 3.4), (16, 26, 3.7), (27, 26, 3.0)):
-                    d = ((x - cx) ** 2 + (y - cy) ** 2) ** 0.5
-                    if d < rad:
-                        k = 0.85 if d < rad * 0.65 else 0.55
-                        r = r * (1 - k) + (ar * s + grain * 0.4) * k
-                        g = g * (1 - k) + (ag * s + grain * 0.4) * k
-                        b = b * (1 - k) + (ab * s + grain * 0.4) * k
+            if pattern == "fur":
+                # Silky directional fur strands with gentle sheen
+                strand = math.sin(x * 0.72 + math.sin(y * 0.18) * 1.4) * 7.0 + math.sin(y * 0.35 + x * 0.22) * 4.0
+                r += strand; g += strand * 0.96; b += strand * 0.90
+            elif pattern == "spots":
+                # True Voronoi reticulated giraffe patches separated by crisp cream veins!
+                d1, d2 = 999.0, 999.0
+                for px, py in giraffe_pts:
+                    # Wrap across 64px tile edges seamlessly
+                    dx = min(abs(x - px), sz - abs(x - px))
+                    dy = min(abs(y - py), sz - abs(y - py))
+                    d = math.hypot(dx, dy)
+                    if d < d1:
+                        d2 = d1; d1 = d
+                    elif d < d2:
+                        d2 = d
+                gap = d2 - d1
+                if gap > 2.3:
+                    k = min(0.92, (gap - 2.3) * 0.36)
+                    core_dark = 0.88 if gap > 5.0 else 1.0
+                    r = r * (1 - k) + (ar * s * core_dark + grain * 0.35) * k
+                    g = g * (1 - k) + (ag * s * core_dark + grain * 0.35) * k
+                    b = b * (1 - k) + (ab * s * core_dark + grain * 0.35) * k
             elif pattern == "stripes":
-                # Bold tapered tiger stripes with soft fur edge
-                wave = (x + int(2.6 * ((y % 8) - 3.5) * 0.35) + (y // 5)) % 8
-                if wave in (0, 1) and (y % 11) not in (5, 6):
-                    k = 0.92 if wave == 0 else 0.52
-                    r = r * (1 - k) + (ar + grain * 0.3) * k
-                    g = g * (1 - k) + (ag + grain * 0.3) * k
-                    b = b * (1 - k) + (ab + grain * 0.3) * k
+                # Organic flowing curved tiger stripes with fur-fringed edges
+                sw = math.sin(y * 0.18) * 4.2 + math.sin(y * 0.08 + x * 0.05) * 2.2
+                band = ((x + sw) % 14.0)
+                taper = 1.0 - 0.45 * abs(math.sin(y * 0.11 + (x // 14) * 1.7))
+                if band < 3.8 * taper:
+                    k = min(0.95, (3.8 * taper - band) * 0.75)
+                    r = r * (1 - k) + (ar + grain * 0.25) * k
+                    g = g * (1 - k) + (ag + grain * 0.25) * k
+                    b = b * (1 - k) + (ab + grain * 0.25) * k
             elif pattern == "scales":
-                # Overlapping beveled armor scales / hide plates
-                sx = (x + (y // 4) * 3) % 6
-                sy = y % 5
-                if sx == 0 or sy == 0:
-                    r, g, b = ar * s * 0.88, ag * s * 0.88, ab * s * 0.88
-                elif sx == 2 and sy == 2:
-                    r += 16; g += 16; b += 16
+                # Beveled overlapping reptilian osteoderm scales / riveted hide plates
+                row_i = y // 8
+                sx = (x + (row_i % 2) * 5) % 10
+                sy = y % 8
+                dx = (sx - 5.0) / 5.0
+                dy = (sy - 4.0) / 4.0
+                dist = math.hypot(dx, dy)
+                if dist > 0.92 or sy == 0:
+                    r, g, b = ar * s * 0.76, ag * s * 0.76, ab * s * 0.76
+                elif dist < 0.55:
+                    hi = (0.55 - dist) * 34.0
+                    r += hi; g += hi * 1.05; b += hi * 0.85
+            elif pattern == "wrinkles":
+                # Realistic elephant / rhino weathered leather creases
+                w1 = math.sin(y * 0.52 + math.sin(x * 0.16) * 2.6)
+                w2 = math.sin(x * 0.28 + y * 0.14)
+                if w1 < -0.72:
+                    r, g, b = ar * s * 0.84, ag * s * 0.84, ab * s * 0.86
+                elif w1 > 0.65 and w2 > 0.0:
+                    r += 12; g += 12; b += 13
             elif pattern == "crystal":
-                # Faceted glowing crystalline planes
-                diag1 = (x - y) % 9
-                diag2 = (x + y) % 11
-                if diag1 in (0, 1):
-                    r, g, b = min(255, ar + 42), min(255, ag + 42), min(255, ab + 48)
-                elif diag2 in (0, 1):
-                    r, g, b = r0 * 0.72, g0 * 0.72, b0 * 0.78
-                elif diag1 == 4:
-                    r += 14; g += 18; b += 24
+                # Sharp multi-faceted translucent-look crystal planes with specular edge glints
+                f1 = (x * 2 - y) % 18
+                f2 = (x + y * 2) % 22
+                if f1 in (0, 1):
+                    r, g, b = min(255, ar + 55), min(255, ag + 55), min(255, ab + 60)
+                elif f2 in (0, 1):
+                    r, g, b = r0 * 0.68, g0 * 0.70, b0 * 0.78
+                elif 3 <= f1 <= 8 and 4 <= f2 <= 11:
+                    r += 22; g += 26; b += 34
             elif pattern == "magma":
-                # Glowing molten lava veins through dark basalt armor
-                v1 = abs(((x * 3 + y * 5) % 17) - 8)
-                v2 = abs(((x * 5 - y * 3) % 19) - 9)
-                if v1 <= 1 or v2 == 0:
-                    glow = 1.0 if (v1 == 0 or v2 == 0) else 0.65
-                    r = r * (1 - glow) + ar * glow
-                    g = g * (1 - glow) + ag * glow
-                    b = b * (1 - glow) + ab * glow
+                # Cracked obsidian basalt plates with incandescent flowing lava veins!
+                v1 = abs(math.sin(x * 0.19 + math.cos(y * 0.17) * 2.4))
+                v2 = abs(math.sin(y * 0.21 - math.cos(x * 0.16) * 2.1))
+                crack = min(v1, v2)
+                if crack < 0.16:
+                    heat = 1.0 - crack / 0.16
+                    cr = ar + heat * 40
+                    cg = ag + heat * 115
+                    cb = ab + heat * 50
+                    r = r * (1 - heat) + cr * heat
+                    g = g * (1 - heat) + cg * heat
+                    b = b * (1 - heat) + cb * heat
             elif pattern == "feathers":
-                # Layered overlapping scalloped feathers
-                fx = (x + (y // 5) * 4) % 8
-                fy = y % 6
-                if fy == 5 or (fy == 4 and fx in (0, 7)):
-                    r, g, b = ar * s, ag * s, ab * s
-                elif fy == 1 and 2 <= fx <= 5:
-                    r += 18; g += 16; b += 12
+                # Layered overlapping scalloped feathers with crisp central rachis quills!
+                row_i = y // 10
+                fx = (x + (row_i % 2) * 6) % 12
+                fy = y % 10
+                arch = ((fx - 5.5) / 5.5) ** 2 * 3.0
+                if fy >= 8.5 - arch:
+                    r, g, b = ar * s * 0.86, ag * s * 0.86, ab * s * 0.86
+                elif abs(fx - 5.5) < 0.7 and fy < 7:
+                    r += 20; g += 18; b += 14
+                elif fy < 3:
+                    r += 14; g += 12; b += 9
             elif pattern == "mane":
-                # Shaggy tufted royal mane streaks
-                streak = ((x * 5 + (y // 3) * 7) % 5)
-                if streak in (0, 1):
-                    r, g, b = ar * s + grain, ag * s + grain, ab * s + grain
-                elif streak == 3:
-                    r += 18; g += 12; b += 6
+                # Thick shaggy multi-tone royal mane tufts
+                tuft = math.sin(x * 0.65 + math.sin(y * 0.22) * 2.0)
+                if tuft < -0.35:
+                    r, g, b = ar * s * 0.82 + grain * 0.5, ag * s * 0.82 + grain * 0.5, ab * s * 0.82 + grain * 0.5
+                elif tuft > 0.55:
+                    r += 24; g += 16; b += 8
             elif pattern == "belly":
-                # Smooth dark top fading cleanly into pale ocean belly
-                if y >= 19:
-                    k = min(1.0, (y - 18) / 3.0)
-                    r = r * (1 - k) + (ar * (1.04 - 0.10 * vy) + grain * 0.3) * k
-                    g = g * (1 - k) + (ag * (1.04 - 0.10 * vy) + grain * 0.3) * k
-                    b = b * (1 - k) + (ab * (1.04 - 0.10 * vy) + grain * 0.3) * k
+                # Smooth ocean countershading (glossy dark dorsal -> creamy white ventral)
+                if y >= 38:
+                    k = min(1.0, (y - 37) / 6.0)
+                    r = r * (1 - k) + (ar * (1.04 - 0.08 * vy) + grain * 0.25) * k
+                    g = g * (1 - k) + (ag * (1.04 - 0.08 * vy) + grain * 0.25) * k
+                    b = b * (1 - k) + (ab * (1.04 - 0.08 * vy) + grain * 0.25) * k
             elif pattern == "penguin":
-                # Crisp tuxedo white oval belly framed by sleek slate-black feathers
-                dx = (x - 15.5) / 8.5
-                dy = (y - 19.0) / 12.5
+                # Sleek navy-black tuxedo with crisp glossy sheen
+                dx = (x - 31.5) / 17.0
+                dy = (y - 38.0) / 25.0
                 if dx * dx + dy * dy < 1.0:
                     r, g, b = ar * (1.04 - 0.08 * vy), ag * (1.04 - 0.08 * vy), ab * (1.04 - 0.08 * vy)
+            elif pattern == "glow":
+                # Pulsing luminous core with crisp crystalline facets
+                dist = math.hypot(x - 31.5, y - 31.5) / 44.0
+                core = max(0.0, 1.0 - dist)
+                r = r0 * (0.72 + 0.35 * core) + ar * core * 0.40
+                g = g0 * (0.72 + 0.35 * core) + ag * core * 0.40
+                b = b0 * (0.72 + 0.35 * core) + ab * core * 0.40
 
             row.append((clamp_u8(r), clamp_u8(g), clamp_u8(b), 255))
         grid.append(row)
 
-    # Expressive 32x32 shaded face details (brows, multi-tone irises, pupils, double sparkle, snout/nostrils!)
-    if eye:
+    # =========================================================================
+    # PER-SPECIES 64x64 HAND-CRAFTED FACE ARCHETYPES (expressive, zero flat box mouths!)
+    # =========================================================================
+    if eye and face_style:
         er, eg, eb = eye
-        dark_rim = (max(0, r0 // 4), max(0, g0 // 4), max(0, b0 // 4), 255)
-        pupil = (max(0, er // 5), max(0, eg // 5), max(0, eb // 5), 255)
-        bright_eye = (min(255, er + 45), min(255, eg + 45), min(255, eb + 45), 255)
-        # Subtle brow shadow above both eyes
-        for bx in list(range(5, 12)) + list(range(20, 27)):
-            cr, cg, cb, _ = grid[8][bx]
-            grid[8][bx] = (clamp_u8(cr * 0.72), clamp_u8(cg * 0.72), clamp_u8(cb * 0.72), 255)
-        for ox in (6, 21):
-            # 5x5 expressive eye socket with dark top lash, colored iris, pupil & white highlights
-            for dy in range(5):
-                for dx in range(5):
-                    px, py = ox + dx, 9 + dy
-                    if dy == 0:
-                        grid[py][px] = dark_rim
-                    elif (dx in (1, 2, 3)) and (dy in (1, 2, 3)):
-                        grid[py][px] = (er, eg, eb, 255) if dy < 3 else bright_eye
-                    else:
-                        grid[py][px] = (238, 242, 248, 255) if dy < 4 else dark_rim
-            # Dark pupil core + twin crisp highlights
-            grid[11][ox + 2] = pupil
-            grid[12][ox + 2] = pupil
-            grid[10][ox + 3] = (255, 255, 255, 255)
-            grid[12][ox + 1] = (240, 248, 255, 255)
-    if mouth:
-        mr, mg, mb = mouth
-        # Sculpted nose/muzzle bridge + nostrils + mouth line
-        for py in range(18, 25):
-            for px in range(10, 22):
-                edge = (px in (10, 21) or py in (18, 24))
-                if edge and (px in (10, 21) and py in (18, 24)):
-                    continue
-                k = 0.84 if edge else 1.04 - (py - 18) * 0.03
-                grid[py][px] = (clamp_u8(mr * k), clamp_u8(mg * k), clamp_u8(mb * k), 255)
-        # Crisp nostrils + subtle smile/fang line
-        nostril = (max(0, mr // 3), max(0, mg // 3), max(0, mb // 3), 255)
-        for (nx, ny) in ((12, 20), (13, 20), (18, 20), (19, 20)):
-            grid[ny][nx] = nostril
-        for mx in range(12, 20):
-            grid[23][mx] = nostril
+        dark_rim = (max(0, r0 // 5), max(0, g0 // 5), max(0, b0 // 5))
+        pupil = (max(0, er // 6), max(0, eg // 6), max(0, eb // 6))
+        bright_eye = (min(255, er + 55), min(255, eg + 55), min(255, eb + 55))
+        white = (246, 250, 255)
+
+        if face_style == "feline":
+            # Fierce almond cat eyes with vertical slit pupils, pale brow spots & subtle forehead markings
+            for cx in (17.0, 46.0):
+                _draw_ellipse(grid, cx, 24.0, 7.2, 5.2, dark_rim, 0.92)
+                _draw_ellipse(grid, cx, 24.2, 5.8, 4.0, (er, eg, eb), 1.0)
+                _draw_ellipse(grid, cx, 25.0, 4.4, 2.5, bright_eye, 0.72)
+                # Vertical slit pupil
+                _draw_ellipse(grid, cx, 24.2, 1.4, 3.6, pupil, 1.0)
+                # Twin glossy anime eye highlights
+                _draw_ellipse(grid, cx + 2.2, 22.4, 1.4, 1.4, white, 1.0)
+                _draw_ellipse(grid, cx - 2.0, 25.6, 0.9, 0.9, white, 0.85)
+                # Soft pale eyebrow spot
+                _draw_ellipse(grid, cx, 15.5, 4.5, 2.0, (min(255, r0 + 48), min(255, g0 + 46), min(255, b0 + 44)), 0.65)
+            # Forehead M/W feline marking
+            for y_m in range(8, 17):
+                _blend_px(grid, 31, y_m, dark_rim, 0.65)
+                _blend_px(grid, 32, y_m, dark_rim, 0.65)
+                _blend_px(grid, 25, y_m + 1, dark_rim, 0.55)
+                _blend_px(grid, 38, y_m + 1, dark_rim, 0.55)
+
+        elif face_style == "primate":
+            # Heavy furrowed gorilla brow ridge, deep-set intense amber eyes & sculpted cheeks
+            _draw_ellipse(grid, 31.5, 20.0, 24.0, 5.5, (20, 18, 24), 0.72)
+            for cx in (18.5, 44.5):
+                _draw_ellipse(grid, cx, 25.0, 6.2, 4.2, (16, 14, 18), 1.0)
+                _draw_ellipse(grid, cx, 25.2, 4.6, 3.0, (er, eg, eb), 1.0)
+                _draw_ellipse(grid, cx, 25.2, 2.0, 2.2, pupil, 1.0)
+                _draw_ellipse(grid, cx + 1.8, 24.0, 1.2, 1.2, white, 1.0)
+            # Sculpted dark nostril bridge
+            _draw_ellipse(grid, 26.5, 40.0, 3.0, 2.2, (14, 12, 16), 0.9)
+            _draw_ellipse(grid, 36.5, 40.0, 3.0, 2.2, (14, 12, 16), 0.9)
+
+        elif face_style == "herbivore":
+            # Warm expressive side-set eyes with upper lash arc & gentle depth (3D snout sits below!)
+            for cx in (15.5, 47.5):
+                _draw_ellipse(grid, cx, 25.5, 6.6, 6.2, dark_rim, 0.85)
+                _draw_ellipse(grid, cx, 26.0, 5.4, 5.0, white, 0.95)
+                _draw_ellipse(grid, cx, 26.2, 4.0, 4.2, (er, eg, eb), 1.0)
+                _draw_ellipse(grid, cx, 26.5, 2.2, 2.4, pupil, 1.0)
+                _draw_ellipse(grid, cx + 1.8, 24.2, 1.4, 1.4, white, 1.0)
+                _draw_ellipse(grid, cx - 1.5, 28.0, 0.9, 0.9, white, 0.75)
+
+        elif face_style == "capybara":
+            # Iconic chill zen half-closed capybara eyes + peaceful cheeks!
+            for cx in (16.0, 47.0):
+                _draw_ellipse(grid, cx, 23.0, 6.8, 3.2, (62, 42, 26), 0.70)
+                _draw_ellipse(grid, cx, 24.6, 5.4, 2.2, (18, 14, 12), 1.0)
+                _draw_ellipse(grid, cx + 1.8, 24.0, 1.1, 0.9, white, 0.90)
+                # Rosy chill cheek blush
+                _draw_ellipse(grid, cx - 1.0 if cx < 32 else cx + 1.0, 33.0, 5.0, 2.8, (214, 132, 118), 0.30)
+
+        elif face_style == "predator_jaw":
+            # Fierce reptilian / shark eyes with vertical slit & dark orbital recess
+            for cx in (15.5, 47.5):
+                _draw_ellipse(grid, cx, 23.0, 7.4, 5.0, (14, 18, 16), 0.95)
+                _draw_ellipse(grid, cx, 23.2, 5.8, 3.8, (er, eg, eb), 1.0)
+                _draw_ellipse(grid, cx, 23.2, 1.5, 3.5, (10, 10, 12), 1.0)
+                _draw_ellipse(grid, cx + 2.0, 21.8, 1.2, 1.2, white, 0.95)
+
+        elif face_style == "orca":
+            # Glossy marine orca front with crisp brow shine & sharp eyes
+            for cx in (14.0, 49.0):
+                _draw_ellipse(grid, cx, 26.0, 5.0, 4.2, (8, 10, 16), 1.0)
+                _draw_ellipse(grid, cx, 26.0, 3.2, 2.8, (30, 44, 68), 1.0)
+                _draw_ellipse(grid, cx + 1.4, 24.8, 1.3, 1.3, white, 1.0)
+
+        elif face_style == "raptor":
+            # Sharp angled bird-of-prey eyes under fierce V-shaped feathered brow!
+            for side, cx in ((-1, 17.0), (1, 46.0)):
+                _draw_ellipse(grid, cx, 24.5, 6.8, 5.2, dark_rim, 0.95)
+                _draw_ellipse(grid, cx, 24.8, 5.4, 4.0, (er, eg, eb), 1.0)
+                _draw_ellipse(grid, cx, 24.8, 2.3, 2.6, pupil, 1.0)
+                _draw_ellipse(grid, cx + 1.8, 23.2, 1.4, 1.4, white, 1.0)
+                # Angled fierce brow shadow sloping down toward the beak!
+                for step in range(12):
+                    bx = int(cx - side * 5 + side * step)
+                    by = int(17 + step * 0.45)
+                    for dy in range(3):
+                        _blend_px(grid, bx, by + dy, (max(0, r0 - 65), max(0, g0 - 65), max(0, b0 - 60)), 0.85)
+
+        elif face_style == "penguin":
+            # Adorable glossy Emperor penguin eyes + warm golden-amber ear-cheek patches + snowy chin!
+            _draw_ellipse(grid, 11.0, 36.0, 8.5, 11.5, (250, 186, 48), 0.92)
+            _draw_ellipse(grid, 52.0, 36.0, 8.5, 11.5, (250, 186, 48), 0.92)
+            _draw_ellipse(grid, 31.5, 48.0, 18.0, 14.0, (244, 248, 255), 0.96)
+            for cx in (18.5, 44.5):
+                _draw_ellipse(grid, cx, 24.5, 5.8, 5.8, (12, 14, 22), 1.0)
+                _draw_ellipse(grid, cx + 1.8, 22.6, 1.8, 1.8, white, 1.0)
+                _draw_ellipse(grid, cx - 1.6, 26.2, 1.0, 1.0, white, 0.85)
+
+        elif face_style == "dragon":
+            # Blazing angular draconic slit eyes with glowing aura & armored forehead plates!
+            for side, cx in ((-1, 17.5), (1, 45.5)):
+                _draw_ellipse(grid, cx, 25.0, 9.0, 6.2, (er, eg, eb), 0.35)
+                _draw_ellipse(grid, cx, 25.0, 7.2, 4.8, (18, 12, 18), 0.95)
+                _draw_ellipse(grid, cx, 25.0, 5.8, 3.6, (er, eg, eb), 1.0)
+                _draw_ellipse(grid, cx, 25.0, 1.4, 3.4, white, 0.95)
+                for step in range(13):
+                    bx = int(cx - side * 6 + side * step)
+                    by = int(17 + step * 0.42)
+                    for dy in range(3):
+                        _blend_px(grid, bx, by + dy, (max(0, r0 - 50), max(0, g0 - 50), max(0, b0 - 50)), 0.90)
+            # Glowing central forehead gem / crest scale
+            _draw_ellipse(grid, 31.5, 14.0, 3.5, 5.5, bright_eye, 0.90)
+
+        elif face_style == "golem":
+            # Ancient glowing cyan rune visor etched into glacial crystal!
+            for y_v in range(21, 31):
+                for x_v in range(10, 54):
+                    if 27 <= x_v <= 36:
+                        continue
+                    edge = (y_v in (21, 30) or x_v in (10, 26, 37, 53))
+                    _blend_px(grid, x_v, y_v, (26, 78, 128) if edge else (er, eg, eb), 0.96)
+            _draw_ellipse(grid, 18.5, 25.5, 5.0, 2.6, white, 0.85)
+            _draw_ellipse(grid, 45.0, 25.5, 5.0, 2.6, white, 0.85)
+            # Carved forehead rune glyph
+            for yr in range(9, 18):
+                _blend_px(grid, 31, yr, (er, eg, eb), 0.85)
+                _blend_px(grid, 32, yr, (er, eg, eb), 0.85)
+
+        elif face_style == "phantom":
+            # Haunting hooded void mask with glowing crescent violet-magenta spectral eyes!
+            _draw_ellipse(grid, 31.5, 32.0, 24.0, 26.0, (12, 8, 22), 0.88)
+            for cx in (19.0, 44.0):
+                _draw_ellipse(grid, cx, 27.0, 8.8, 6.0, (er, eg, eb), 0.42)
+                _draw_ellipse(grid, cx, 27.0, 6.4, 4.2, (er, eg, eb), 1.0)
+                _draw_ellipse(grid, cx, 26.8, 3.4, 2.2, white, 0.96)
+            # Faint spectral crack veins below eyes
+            for yv in range(36, 52):
+                _blend_px(grid, 31 + ((yv // 3) % 2), yv, (er, eg, eb), 0.45)
+
     return grid
 
 
@@ -816,61 +995,66 @@ def build_healing_machine_block():
 
 
 def build_mob_textures():
-    """Generate crisp 16x16 textures in textures/block/mob_*.png so CubeFace resolves them natively."""
+    """Generate crisp 64x64 species-specific hand-shaded textures in textures/block/mob_*.png."""
     specs = {
-        # 10 New Animals
-        "mob_giraffe_fur": ((236, 192, 86), (138, 80, 32), "spots", None, None),
-        "mob_giraffe_face": ((238, 198, 96), (138, 80, 32), "noise", (24, 18, 14), (168, 118, 72)),
-        "mob_bear_fur": ((110, 68, 38), (74, 44, 22), "noise", None, None),
-        "mob_bear_face": ((118, 76, 44), (74, 44, 22), "noise", (20, 14, 10), (186, 148, 112)),
-        "mob_lion_fur": ((228, 174, 72), (186, 128, 44), "noise", None, None),
-        "mob_lion_mane": ((132, 66, 22), (96, 44, 14), "mane", None, None),
-        "mob_lion_face": ((232, 180, 82), (180, 122, 40), "noise", (218, 142, 22), (76, 38, 22)),
-        "mob_tiger_fur": ((242, 134, 34), (24, 20, 18), "stripes", None, None),
-        "mob_tiger_face": ((244, 144, 46), (24, 20, 18), "noise", (92, 228, 96), (240, 232, 222)),
-        "mob_croc_scales": ((54, 112, 54), (34, 76, 36), "scales", None, None),
-        "mob_croc_face": ((60, 120, 58), (34, 76, 36), "scales", (244, 212, 42), (226, 230, 218)),
-        "mob_shark_skin": ((104, 124, 148), (222, 232, 242), "belly", None, None),
-        "mob_shark_face": ((108, 128, 152), (222, 232, 242), "belly", (16, 18, 24), (242, 244, 248)),
-        "mob_eagle_feathers": ((96, 62, 34), (62, 38, 20), "feathers", None, None),
-        "mob_eagle_face": ((244, 244, 246), (210, 210, 216), "noise", (242, 188, 32), (246, 196, 44)),
-        "mob_capy_fur": ((156, 110, 68), (118, 78, 44), "noise", None, None),
-        "mob_capy_face": ((162, 116, 74), (118, 78, 44), "noise", (22, 18, 16), (92, 62, 40)),
-        "mob_elephant_skin": ((132, 136, 144), (104, 108, 116), "noise", None, None),
-        "mob_elephant_face": ((138, 142, 150), (104, 108, 116), "noise", (24, 24, 30), (240, 236, 222)),
-        "mob_penguin_body": ((28, 34, 48), (242, 246, 252), "penguin", None, None),
-        "mob_penguin_face": ((28, 34, 48), (242, 246, 252), "noise", (250, 250, 255), (246, 156, 36)),
-        # 5 More New Animals (Gorilla, Rhino, Orca, Arctic Fox, Phoenix)
-        "mob_gorilla_fur": ((34, 34, 40), (54, 54, 64), "noise", None, None),
-        "mob_gorilla_silver": ((166, 174, 186), (126, 134, 146), "noise", None, None),
-        "mob_gorilla_face": ((46, 44, 50), (80, 74, 82), "noise", (245, 210, 62), (24, 22, 26)),
-        "mob_rhino_hide": ((108, 114, 124), (78, 84, 94), "scales", None, None),
-        "mob_rhino_face": ((114, 120, 130), (84, 90, 100), "scales", (24, 24, 28), (64, 68, 76)),
-        "mob_orca_skin": ((18, 22, 32), (242, 246, 252), "belly", None, None),
-        "mob_orca_face": ((18, 22, 32), (242, 246, 252), "belly", (246, 248, 255), (240, 244, 250)),
-        "mob_arctic_fox_fur": ((238, 246, 255), (194, 222, 245), "noise", None, None),
-        "mob_arctic_fox_face": ((244, 250, 255), (186, 218, 246), "noise", (42, 168, 248), (26, 32, 46)),
-        "mob_phoenix_feathers": ((236, 72, 24), (255, 212, 48), "feathers", None, None),
-        "mob_phoenix_face": ((248, 92, 28), (255, 224, 66), "feathers", (255, 246, 120), (255, 198, 42)),
-        # 5 New Custom Monsters (+ Crystal Dragon!)
-        "mob_shadow_body": ((32, 22, 54), (96, 42, 178), "crystal", None, None),
-        "mob_shadow_face": ((26, 18, 46), (140, 56, 245), "noise", (212, 86, 255), (120, 42, 210)),
-        "mob_magma_scales": ((68, 24, 20), (255, 118, 24), "magma", None, None),
-        "mob_magma_face": ((78, 26, 22), (255, 148, 32), "magma", (255, 224, 62), (255, 96, 20)),
-        "mob_frost_crystal": ((118, 204, 248), (192, 242, 255), "crystal", None, None),
-        "mob_frost_face": ((98, 188, 240), (210, 248, 255), "crystal", (220, 255, 255), (56, 136, 206)),
-        "mob_storm_feathers": ((52, 68, 116), (250, 218, 66), "feathers", None, None),
-        "mob_storm_face": ((64, 82, 136), (250, 218, 66), "noise", (255, 238, 74), (245, 198, 42)),
-        "mob_crystal_scales": ((124, 96, 234), (118, 238, 255), "crystal", None, None),
-        "mob_crystal_face": ((142, 108, 248), (148, 246, 255), "crystal", (172, 255, 255), (216, 168, 255)),
-        # Accent textures (ivory tusk, gold flame, obsidian hoof/claw, snow belly)
-        "mob_ivory": ((246, 240, 224), (214, 204, 180), "noise", None, None),
-        "mob_gold_flame": ((255, 210, 48), (255, 118, 22), "feathers", None, None),
-        "mob_dark_hoof": ((36, 32, 34), (20, 18, 22), "noise", None, None),
-        "mob_white_belly": ((242, 246, 252), (214, 222, 234), "noise", None, None),
+        # 15 Custom 3D Animals
+        "mob_giraffe_fur": ((240, 202, 108), (136, 74, 28), "spots", None, None),
+        "mob_giraffe_face": ((240, 202, 108), (136, 74, 28), "fur", (44, 28, 18), "herbivore"),
+        "mob_bear_fur": ((114, 70, 40), (72, 42, 22), "fur", None, None),
+        "mob_bear_face": ((120, 76, 44), (72, 42, 22), "fur", (32, 20, 14), "herbivore"),
+        "mob_lion_fur": ((232, 178, 76), (186, 126, 42), "fur", None, None),
+        "mob_lion_mane": ((136, 66, 22), (86, 36, 12), "mane", None, None),
+        "mob_lion_face": ((234, 182, 84), (176, 118, 38), "fur", (236, 162, 26), "feline"),
+        "mob_tiger_fur": ((244, 136, 34), (24, 18, 16), "stripes", None, None),
+        "mob_tiger_face": ((244, 142, 42), (24, 18, 16), "fur", (86, 232, 98), "feline"),
+        "mob_croc_scales": ((54, 114, 54), (30, 70, 32), "scales", None, None),
+        "mob_croc_face": ((58, 120, 56), (30, 70, 32), "scales", (246, 216, 46), "predator_jaw"),
+        "mob_shark_skin": ((98, 120, 146), (228, 236, 246), "belly", None, None),
+        "mob_shark_face": ((102, 124, 150), (228, 236, 246), "belly", (22, 26, 36), "predator_jaw"),
+        "mob_eagle_feathers": ((96, 60, 32), (56, 34, 18), "feathers", None, None),
+        "mob_eagle_face": ((246, 248, 252), (212, 216, 224), "feathers", (246, 194, 34), "raptor"),
+        "mob_capy_fur": ((160, 114, 72), (118, 78, 44), "fur", None, None),
+        "mob_capy_face": ((164, 118, 76), (118, 78, 44), "fur", (24, 18, 16), "capybara"),
+        "mob_elephant_skin": ((134, 138, 148), (96, 100, 110), "wrinkles", None, None),
+        "mob_elephant_face": ((138, 142, 152), (96, 100, 110), "wrinkles", (30, 28, 36), "herbivore"),
+        "mob_penguin_body": ((24, 30, 46), (244, 248, 254), "penguin", None, None),
+        "mob_penguin_face": ((24, 30, 46), (244, 248, 254), "fur", (250, 252, 255), "penguin"),
+        "mob_gorilla_fur": ((34, 34, 42), (54, 54, 66), "fur", None, None),
+        "mob_gorilla_silver": ((176, 184, 198), (128, 136, 150), "fur", None, None),
+        "mob_gorilla_face": ((48, 44, 52), (26, 24, 30), "wrinkles", (246, 196, 52), "primate"),
+        "mob_rhino_hide": ((108, 114, 126), (72, 78, 88), "wrinkles", None, None),
+        "mob_rhino_face": ((114, 120, 132), (76, 82, 92), "wrinkles", (34, 30, 36), "herbivore"),
+        "mob_orca_skin": ((16, 20, 30), (244, 248, 254), "belly", None, None),
+        "mob_orca_face": ((16, 20, 30), (244, 248, 254), "belly", (246, 248, 255), "orca"),
+        "mob_arctic_fox_fur": ((240, 248, 255), (192, 220, 246), "fur", None, None),
+        "mob_arctic_fox_face": ((244, 250, 255), (188, 218, 246), "fur", (44, 178, 252), "feline"),
+        "mob_phoenix_feathers": ((236, 70, 22), (255, 214, 48), "feathers", None, None),
+        "mob_phoenix_face": ((246, 88, 26), (255, 224, 64), "feathers", (255, 248, 136), "raptor"),
+        # 5 Custom 3D Monsters
+        "mob_shadow_body": ((28, 18, 48), (94, 40, 176), "crystal", None, None),
+        "mob_shadow_face": ((24, 16, 42), (146, 58, 248), "noise", (218, 86, 255), "phantom"),
+        "mob_magma_scales": ((58, 22, 18), (255, 116, 22), "magma", None, None),
+        "mob_magma_face": ((64, 24, 20), (255, 146, 30), "magma", (255, 226, 62), "dragon"),
+        "mob_frost_crystal": ((112, 200, 248), (196, 244, 255), "crystal", None, None),
+        "mob_frost_face": ((96, 184, 238), (212, 248, 255), "crystal", (196, 255, 255), "golem"),
+        "mob_storm_feathers": ((48, 66, 118), (252, 220, 68), "feathers", None, None),
+        "mob_storm_face": ((58, 78, 136), (252, 220, 68), "feathers", (255, 242, 84), "raptor"),
+        "mob_crystal_scales": ((120, 92, 234), (118, 240, 255), "crystal", None, None),
+        "mob_crystal_face": ((136, 102, 246), (148, 248, 255), "crystal", (166, 255, 255), "dragon"),
+        # Dedicated clean detail textures (ZERO stray eyes on wings, claws, horns, tails or cores!)
+        "mob_ivory": ((248, 242, 226), (212, 200, 176), "fur", None, None),
+        "mob_gold_flame": ((255, 210, 48), (255, 120, 22), "feathers", None, None),
+        "mob_dark_hoof": ((34, 30, 34), (18, 16, 20), "wrinkles", None, None),
+        "mob_white_belly": ((244, 248, 254), (214, 222, 236), "fur", None, None),
+        "mob_white_feather": ((246, 248, 252), (212, 218, 228), "feathers", None, None),
+        "mob_pink_ear": ((236, 166, 170), (196, 124, 132), "fur", None, None),
+        "mob_void_glow": ((166, 62, 248), (236, 152, 255), "glow", None, None),
+        "mob_ice_glow": ((124, 234, 255), (236, 255, 255), "glow", None, None),
+        "mob_lava_core": ((255, 124, 24), (255, 236, 92), "glow", None, None),
+        "mob_yuzu_orange": ((252, 164, 28), (222, 118, 12), "glow", None, None),
     }
-    for name, (base, accent, pat, eye, mouth) in specs.items():
-        write_png(f"assets/{MOD}/textures/block/{name}.png", 32, 32, solid_tex(base, accent, pat, eye, mouth))
+    for name, (base, accent, pat, eye, face_style) in specs.items():
+        write_png(f"assets/{MOD}/textures/block/{name}.png", 64, 64, solid_tex(base, accent, pat, eye, face_style))
 
 
 def build_items_and_recipes():
