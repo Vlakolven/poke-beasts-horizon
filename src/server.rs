@@ -12,7 +12,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
 
 use mod_api::{
-    ActiveEffect, BlockKey, BlockState, BlockUpdateFlags, Compound, ConfigPath, EffectKey, EntityRef,
+    ActiveEffect, BlockKey, BlockUpdateFlags, Compound, ConfigPath, EffectKey, EntityRef,
     EquipmentSlot, Hand, Host, ItemKey, ItemStack, LevelRef, LivingRef, MobRef, ParticleKey,
     ParticleOptions, PayloadBytes, PayloadId, PlayerRef, Registrar, ServerHost, SoundSource,
     SpawnReason, Tag, Text,
@@ -27,7 +27,7 @@ use crate::net::{
     encode_nightfall, encode_sound_hint, encode_sync_full, encode_toast, encode_vs_banner,
     get_str, AttackAnimPacket, BarRelation, CaptureCinematicPacket, NearbyBarInfo,
     NightfallPacket, PeerSummary, SyncFullPacket, VsBannerPacket, MFLAG_BACK, MFLAG_FWD,
-    MFLAG_JUMP, MFLAG_LEFT, MFLAG_RIGHT, MFLAG_SNEAK, MFLAG_SPRINT, OP_ACCEPT_DUEL,
+    MFLAG_JUMP, MFLAG_LEFT, MFLAG_RIGHT, MFLAG_SPRINT, OP_ACCEPT_DUEL,
     OP_ACCEPT_TRADE, OP_ATTACK_LOOK, OP_CHALLENGE_DUEL, OP_DECLINE_DUEL, OP_DECLINE_TRADE,
     OP_HEAL_MACHINE_START, OP_MOUNT_INPUT, OP_MOVE_FROM_PC, OP_MOVE_TO_PC, OP_PROPOSE_TRADE,
     OP_RELEASE, OP_RENAME_BEAST, OP_REQUEST_SYNC, OP_SET_ORDER, OP_SHOP_BUY, OP_SWAP_PARTY,
@@ -4173,18 +4173,15 @@ fn count_and_take_item(
         return false;
     }
     let mut rem = needed;
-    for (idx, slot) in slots.iter().enumerate() {
+    for (slot, st) in slots.iter() {
         if rem == 0 {
             break;
         }
-        let Some((_, st)) = slot else {
-            continue;
-        };
         if st.item() == key {
             let take = st.count().min(rem);
             let left = st.count() - take;
             let next = if left > 0 { Some(ItemStack::new(key, left)) } else { None };
-            let _ = player.set_inventory_slot(host, *idx as u32, next);
+            let _ = player.set_inventory_slot(host, *slot, next);
             rem -= take;
         }
     }
