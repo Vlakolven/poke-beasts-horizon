@@ -143,20 +143,20 @@ fn draw_leg_2seg(
     // Sculpted muscular upper thigh (slightly wider)
     draw_box(
         draw,
-        [from[0] - w * 0.08, mid_y - 0.3, from[2] - d * 0.08],
+        [from[0] - w * 0.08, mid_y + 0.1, from[2] - d * 0.08],
         [to[0] + w * 0.08, to[1], to[2] + d * 0.08],
         leg_tex,
         tint,
     );
 
-    // Subtle knee bend on lower shin!
+    // Subtle knee bend on lower shin (inset cleanly to prevent coplanar Z-fighting with thigh/foot)
     let knee_bend = (-swing_deg * 0.28).clamp(-14.0, 18.0);
     let kp = [(from[0] + to[0]) * 0.5 / 16.0, mid_y / 16.0, (from[2] + to[2]) * 0.5 / 16.0];
     draw.rotate_about([1.0, 0.0, 0.0], knee_bend, kp);
     draw_box(
         draw,
-        [from[0] + w * 0.04, from[1] + foot_h, from[2] + d * 0.04],
-        [to[0] - w * 0.04, mid_y + 0.4, to[2] - d * 0.04],
+        [from[0] + w * 0.06, from[1] + foot_h + 0.08, from[2] + d * 0.06],
+        [to[0] - w * 0.06, mid_y + 0.25, to[2] - d * 0.06],
         leg_tex,
         tint,
     );
@@ -168,7 +168,7 @@ fn draw_leg_2seg(
         foot_tex,
         tint,
     );
-    // Optional distinct 3D front toes/claws!
+    // Optional distinct 3D front toes/claws (clear of foot faces so they never Z-fight)
     if let Some(ct) = claw_tex {
         let cx0 = from[0] + w * 0.15;
         let cx1 = (from[0] + to[0]) * 0.5;
@@ -177,8 +177,8 @@ fn draw_leg_2seg(
         for cx in [cx0, cx1, cx2] {
             draw_box(
                 draw,
-                [cx - cw, from[1], from[2] - 1.25],
-                [cx + cw, from[1] + foot_h * 0.62, from[2] - 0.50],
+                [cx - cw, from[1] + 0.06, from[2] - 1.35],
+                [cx + cw, from[1] + foot_h * 0.62, from[2] - 0.68],
                 ct,
                 tint,
             );
@@ -301,19 +301,19 @@ fn draw_wing_3tier(
     } else {
         (shoulder[0], shoulder[0] + inner_span)
     };
-    // Sculpted leading wing-arm bone ridge
+    // Sculpted leading wing-arm bone ridge (non-overlapping Z with inner deck)
     draw_box(
         draw,
-        [ix0, shoulder[1] - 0.4, shoulder[2] - chord * 0.52],
-        [ix1, shoulder[1] + 1.4, shoulder[2] - chord * 0.24],
+        [ix0, shoulder[1] - 0.4, shoulder[2] - chord * 0.56],
+        [ix1, shoulder[1] + 1.4, shoulder[2] - chord * 0.34],
         bone_tex,
         tint,
     );
-    // Inner secondary feather / membrane deck
+    // Inner secondary feather / membrane deck (inset X slightly so edges never Z-fight)
     draw_box(
         draw,
-        [ix0, shoulder[1] - 0.7, shoulder[2] - chord * 0.34],
-        [ix1, shoulder[1] + 0.8, shoulder[2] + chord * 0.48],
+        [ix0 + 0.12, shoulder[1] - 0.7, shoulder[2] - chord * 0.33],
+        [ix1 - 0.12, shoulder[1] + 0.8, shoulder[2] + chord * 0.48],
         inner_tex,
         tint,
     );
@@ -323,27 +323,27 @@ fn draw_wing_3tier(
     let ep = [elbow_x / 16.0, shoulder[1] / 16.0, shoulder[2] / 16.0];
     draw.rotate_about([0.0, 0.0, 1.0], outer_ang, ep);
     let (ox0, ox1) = if side < 0.0 {
-        (elbow_x - outer_span * 0.72, elbow_x)
+        (elbow_x - outer_span * 0.72, elbow_x - 0.14)
     } else {
-        (elbow_x, elbow_x + outer_span * 0.72)
+        (elbow_x + 0.14, elbow_x + outer_span * 0.72)
     };
     // Outer leading edge + main primary deck
     draw_box(
         draw,
-        [ox0, shoulder[1] - 0.3, shoulder[2] - chord * 0.46],
-        [ox1, shoulder[1] + 1.0, shoulder[2] - chord * 0.22],
+        [ox0, shoulder[1] - 0.3, shoulder[2] - chord * 0.50],
+        [ox1, shoulder[1] + 1.0, shoulder[2] - chord * 0.30],
         bone_tex,
         tint,
     );
     draw_box(
         draw,
-        [ox0, shoulder[1] - 0.5, shoulder[2] - chord * 0.30],
-        [ox1, shoulder[1] + 0.65, shoulder[2] + chord * 0.38],
+        [ox0 + 0.12, shoulder[1] - 0.5, shoulder[2] - chord * 0.29],
+        [ox1 - 0.12, shoulder[1] + 0.65, shoulder[2] + chord * 0.38],
         tip_tex,
         tint,
     );
 
-    // 3 individual fanned wingtip primary feathers / dragon wing fingers!
+    // 3 individual fanned wingtip primary feathers / dragon wing fingers (staggered Y to avoid coplanar overlap)!
     let tip_root_x = if side < 0.0 { ox0 } else { ox1 };
     let f_len = outer_span * 0.48;
     for (idx, z_off, fan_deg) in [
@@ -352,18 +352,19 @@ fn draw_wing_3tier(
         (2_i32, chord * 0.24, 15.0_f32),
     ] {
         let len = f_len * (1.0 - (idx as f32) * 0.14);
+        let y_off = (1 - idx) as f32 * 0.10;
         let (fx0, fx1) = if side < 0.0 {
-            (tip_root_x - len, tip_root_x + 0.6)
+            (tip_root_x - len, tip_root_x - 0.05)
         } else {
-            (tip_root_x - 0.6, tip_root_x + len)
+            (tip_root_x + 0.05, tip_root_x + len)
         };
         draw_box_rot(
             draw,
             [tip_root_x, shoulder[1], shoulder[2] + z_off],
             fan_deg * side,
             [0.0, 1.0, 0.0],
-            [fx0, shoulder[1] - 0.35, shoulder[2] + z_off - chord * 0.11],
-            [fx1, shoulder[1] + 0.45, shoulder[2] + z_off + chord * 0.11],
+            [fx0, shoulder[1] - 0.30 + y_off, shoulder[2] + z_off - chord * 0.11],
+            [fx1, shoulder[1] + 0.42 + y_off, shoulder[2] + z_off + chord * 0.11],
             tip_tex,
             tint,
         );
@@ -538,7 +539,7 @@ impl EntityRenderer for CreatureRenderer {
 
                 draw.push();
                 draw.rotate_about([1.0, 0.0, 0.0], 62.0, [0.0, 22.0 / 16.0, 9.8 / 16.0]);
-                draw_tail_3seg(draw, [0.0, 22.0, 9.8], [0.0, 0.0, 1.0], age, 0.14, 10.0, 4.2, [0.9, 0.9], fur, hoof, 1.8, tint);
+                draw_tail_3seg(draw, [0.0, 22.0, 9.8], [0.0, 1.0, 0.0], age, 0.14, 10.0, 4.2, [0.9, 0.9], fur, hoof, 1.8, tint);
                 draw.pop();
             }
 
@@ -598,11 +599,11 @@ impl EntityRenderer for CreatureRenderer {
                 draw.push();
                 draw.rotate_about([0.0, 1.0, 0.0], head_yaw, [0.0, 15.5 / 16.0, -9.8 / 16.0]);
                 draw.rotate_about([1.0, 0.0, 0.0], head_pitch * 0.5, [0.0, 15.5 / 16.0, -9.8 / 16.0]);
-                // Back shaggy collar + wide royal sunburst ruff + upper crown tuft
-                draw_box(draw, [-8.2, 9.0, -13.6], [8.2, 24.0, -6.4], mane, tint);
-                draw_box(draw, [-6.8, 10.8, -15.6], [6.8, 22.8, -12.0], mane, tint);
-                draw_box(draw, [-5.2, 22.6, -14.8], [5.2, 25.4, -8.6], mane, tint);
-                draw_box(draw, [-4.8, 7.2, -13.2], [4.8, 10.5, -8.2], mane, tint);
+                // Back shaggy collar + wide royal sunburst ruff + upper crown tuft (zero torso/belly overlap)
+                draw_box(draw, [-8.2, 9.2, -13.6], [8.2, 24.0, -10.3], mane, tint);
+                draw_box(draw, [-6.8, 10.8, -15.6], [6.8, 22.8, -13.65], mane, tint);
+                draw_box(draw, [-5.2, 22.8, -14.8], [5.2, 25.4, -9.6], mane, tint);
+                draw_box(draw, [-4.8, 7.2, -13.4], [4.8, 9.15, -10.3], mane, tint);
 
                 draw_head_box(draw, [-4.6, 12.4, -18.8], [4.6, 20.6, -12.4], fur, face, tint);
                 draw_box(draw, [-2.8, 14.0, -22.2], [2.8, 16.8, -18.4], belly, tint);
@@ -817,7 +818,7 @@ impl EntityRenderer for CreatureRenderer {
                 draw_box(draw, [-10.5, 15.0, 14.4], [10.5, 29.5 + breath, 17.0], skin, tint);
                 draw.push();
                 draw.rotate_about([1.0, 0.0, 0.0], 64.0, [0.0, 25.0 / 16.0, 16.8 / 16.0]);
-                draw_tail_3seg(draw, [0.0, 25.0, 16.8], [0.0, 0.0, 1.0], age, 0.14, 10.0, 4.4, [1.0, 1.0], skin, hoof, 1.9, tint);
+                draw_tail_3seg(draw, [0.0, 25.0, 16.8], [0.0, 1.0, 0.0], age, 0.14, 10.0, 4.4, [1.0, 1.0], skin, hoof, 1.9, tint);
                 draw.pop();
 
                 // Domed skull + huge flapping inner-pink ears + 3-segment curling trunk + curved ivory tusks!
@@ -878,8 +879,8 @@ impl EntityRenderer for CreatureRenderer {
                 // Tapered tuxedo torso + crisp snowy belly + warm golden Emperor chest fade
                 draw_box(draw, [-5.4, 2.0, -4.8], [5.4, 14.8 + breath * 0.5, 4.8], body, tint);
                 draw_box(draw, [-4.6, 13.8 + breath * 0.5, -4.2], [4.6, 16.2 + breath * 0.5, 4.2], body, tint);
-                draw_box(draw, [-3.9, 2.8, -5.3], [3.9, 13.6, -4.2], belly, tint);
-                draw_box(draw, [-3.4, 13.2, -5.1], [3.4, 15.2, -4.1], gold_flame, tint);
+                draw_box(draw, [-3.9, 2.8, -5.3], [3.9, 13.15, -4.2], belly, tint);
+                draw_box(draw, [-3.4, 13.2, -5.2], [3.4, 15.2, -4.2], gold_flame, tint);
 
                 // Articulated flippers flared outward!
                 let fl = 16.0 + (age * 0.16).sin() * 11.0;
@@ -956,7 +957,7 @@ impl EntityRenderer for CreatureRenderer {
                 draw_box(draw, [-7.6, 24.2 + breath, -12.0], [7.6, 28.0 + breath, -4.2], hide, tint);
                 draw.push();
                 draw.rotate_about([1.0, 0.0, 0.0], 62.0, [0.0, 19.5 / 16.0, 12.6 / 16.0]);
-                draw_tail_3seg(draw, [0.0, 19.5, 12.6], [0.0, 0.0, 1.0], age, 0.16, 10.0, 3.6, [0.9, 0.9], hide, hoof, 1.6, tint);
+                draw_tail_3seg(draw, [0.0, 19.5, 12.6], [0.0, 1.0, 0.0], age, 0.16, 10.0, 3.6, [0.9, 0.9], hide, hoof, 1.6, tint);
                 draw.pop();
 
                 // Heavy armored head + sweeping curved 2-stage front horn + rear horn + cupped ears
@@ -1109,13 +1110,13 @@ impl EntityRenderer for CreatureRenderer {
 
                 // Swaying tattered cape panels billowing BEHIND the wraith
                 let cloak_sway = 10.0 + (age * 0.16).sin() * 8.0;
-                draw_box_rot(draw, [0.0, 29.0, 3.8], -cloak_sway, [1.0, 0.0, 0.0], [-2.2, 8.0, 3.4], [2.2, 29.5, 4.8], body, tint);
-                draw_box_rot(draw, [-4.0, 29.0, 3.8], -(cloak_sway + 4.0), [1.0, 0.0, 0.0], [-6.2, 11.0, 3.2], [-2.5, 29.5, 4.6], body, tint);
-                draw_box_rot(draw, [4.0, 29.0, 3.8], -(cloak_sway + 4.0), [1.0, 0.0, 0.0], [2.5, 11.0, 3.2], [6.2, 29.5, 4.6], body, tint);
+                draw_box_rot(draw, [0.0, 29.0, 3.9], -cloak_sway, [1.0, 0.0, 0.0], [-2.2, 8.0, 3.9], [2.2, 29.5, 5.1], body, tint);
+                draw_box_rot(draw, [-4.0, 29.0, 3.9], -(cloak_sway + 4.0), [1.0, 0.0, 0.0], [-6.2, 11.0, 3.9], [-2.5, 29.5, 5.0], body, tint);
+                draw_box_rot(draw, [4.0, 29.0, 3.9], -(cloak_sway + 4.0), [1.0, 0.0, 0.0], [2.5, 11.0, 3.9], [6.2, 29.5, 5.0], body, tint);
 
-                // Long 2-joint slashing arms reaching FORWARD with glowing void scythe claws!
-                draw_leg_2seg(draw, [-6.6, 29.5, 0.0], -leg_swing * 0.9 + 26.0, [-8.6, 8.5, -2.0], [-5.2, 29.8, 2.0], 2.8, body, void_glow, Some(void_glow), tint);
-                draw_leg_2seg(draw, [6.6, 29.5, 0.0], leg_swing * 0.9 + 26.0, [5.2, 8.5, -2.0], [8.6, 29.8, 2.0], 2.8, body, void_glow, Some(void_glow), tint);
+                // Long 2-joint slashing arms reaching FORWARD with glowing void scythe claws (clear of torso)!
+                draw_leg_2seg(draw, [-7.2, 29.5, 0.0], -leg_swing * 0.9 + 26.0, [-9.0, 8.5, -2.0], [-5.6, 29.8, 2.0], 2.8, body, void_glow, Some(void_glow), tint);
+                draw_leg_2seg(draw, [7.2, 29.5, 0.0], leg_swing * 0.9 + 26.0, [5.6, 8.5, -2.0], [9.0, 29.8, 2.0], 2.8, body, void_glow, Some(void_glow), tint);
 
                 // Hooded wraith mask + swept jagged void crown horns (`void_glow`)
                 draw.push();
@@ -1179,12 +1180,12 @@ impl EntityRenderer for CreatureRenderer {
 
                 // Massive chiseled crystal titan torso + recessed glowing glacial heart + protective ribs
                 draw_box(draw, [-11.4, 13.4, -6.6], [11.4, 33.8 + breath, 6.6], ice, tint);
-                draw_box(draw, [-8.6, 14.2, -7.2], [8.6, 18.6, -5.8], ice, tint);
-                draw_box(draw, [-9.2, 28.4, -7.2], [9.2, 33.4 + breath, -5.8], ice, tint);
+                draw_box(draw, [-8.6, 14.2, -7.4], [8.6, 18.6, -6.65], ice, tint);
+                draw_box(draw, [-9.2, 28.4, -7.4], [9.2, 33.4 + breath, -6.65], ice, tint);
                 draw.push();
                 draw.set_light(0x00F0_00F0);
                 // Diamond glowing core crystal + 4 orbiting glacial shards (`ice_glow`, ZERO stray eyes!)
-                draw_box_rot(draw, [0.0, 23.6, -6.8], 45.0, [0.0, 0.0, 1.0], [-3.4, 20.2, -7.8], [3.4, 27.0, -5.8], ice_glow, tint);
+                draw_box_rot(draw, [0.0, 23.6, -7.4], 45.0, [0.0, 0.0, 1.0], [-3.4, 20.2, -8.2], [3.4, 27.0, -6.68], ice_glow, tint);
                 for k in 0..4 {
                     let ang = age * 0.10 + (k as f32) * 1.5708;
                     draw_orbit_shard(draw, [0.0, 26.0, 0.0], 18.5, ang, (age * 0.16 + k as f32).sin() * 2.4, 1.75, ice_glow, tint);
@@ -1268,7 +1269,7 @@ impl EntityRenderer for CreatureRenderer {
 
                 // Graceful forward-angled 2-segment neck + regal dragon skull + articulated fanged jaw + 4 swept prism horns!
                 draw_box_rot(draw, [0.0, 19.5 + idle_bob, -11.5], -22.0, [1.0, 0.0, 0.0], [-4.0, 18.8 + idle_bob, -16.8], [4.0, 27.0 + idle_bob, -9.8], cry, tint);
-                draw_box_rot(draw, [0.0, 26.5 + idle_bob, -15.0], -10.0, [1.0, 0.0, 0.0], [-3.6, 25.5 + idle_bob, -19.2], [3.6, 33.4 + idle_bob, -12.8], cry, tint);
+                draw_box_rot(draw, [0.0, 26.5 + idle_bob, -15.0], -10.0, [1.0, 0.0, 0.0], [-3.6, 25.5 + idle_bob, -17.6], [3.6, 31.8 + idle_bob, -12.6], cry, tint);
                 draw.push();
                 draw.rotate_about([0.0, 1.0, 0.0], head_yaw, [0.0, (29.0 + idle_bob) / 16.0, -16.5 / 16.0]);
                 draw_head_box(draw, [-5.2, 25.4 + idle_bob, -27.2], [5.2, 34.8 + idle_bob, -16.6], cry, face, tint);

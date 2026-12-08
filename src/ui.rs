@@ -3398,7 +3398,7 @@ pub fn on_screen_mouse_pressed(mouse: [f32; 2], button: i32) -> bool {
         let dx = mouse[0] - cx;
         let dy = mouse[1] - cy;
         let dist = (dx * dx + dy * dy).sqrt();
-        if dist >= 28.0 && dist <= 125.0 {
+        if (34.0..=165.0).contains(&dist) {
             let slice = radial_slice_at(dx, dy);
             trigger_radial_slice(&mut cs, slice);
         } else {
@@ -3932,14 +3932,14 @@ fn render_radial_wheel_screen(
     mouse: [f32; 2],
     cs: &ClientStateRender,
 ) {
-    batch.fill_gradient([0.0, 0.0, sw, sh], 0x7205_0914, 0x8A08_0F20);
+    batch.fill_gradient([0.0, 0.0, sw, sh], 0x8C04_0814, 0xA809_1022);
     let cx = sw * 0.5;
     let cy = sh * 0.5;
 
     let dx = mouse[0] - cx;
     let dy = mouse[1] - cy;
     let dist = (dx * dx + dy * dy).sqrt();
-    let hov_slice = if (28.0..=125.0).contains(&dist) {
+    let hov_slice = if (34.0..=165.0).contains(&dist) {
         Some(radial_slice_at(dx, dy))
     } else {
         None
@@ -3950,56 +3950,151 @@ fn render_radial_wheel_screen(
         .and_then(|b| find_species(&b.kind))
         .map(|sp| sp.moveset());
 
-    // 8 radial cards arranged on a circle of radius 82px
-    let radius = 82.0f32;
-    let card_w = 92.0f32;
-    let card_h = 24.0f32;
+    // Subtle concentric guide dots around the command wheel
+    let ring_r = 96.0f32;
+    for d in 0..32 {
+        let a = (d as f32) * (std::f32::consts::TAU / 32.0);
+        draw_capsule_shape(
+            batch,
+            [cx + a.cos() * ring_r - 1.5, cy + a.sin() * ring_r - 1.5, 3.0, 3.0],
+            0x4438_BDF8,
+        );
+    }
+
+    // 8 radial cards arranged cleanly on a wider wheel (radius 96px) with spoke connectors!
+    let card_w = 104.0f32;
+    let card_h = 28.0f32;
 
     for i in 0..8usize {
         let ang = (i as f32) * (std::f32::consts::TAU / 8.0) - std::f32::consts::FRAC_PI_2;
-        let sx = cx + ang.cos() * radius - card_w * 0.5;
-        let sy = cy + ang.sin() * radius - card_h * 0.5;
         let hovered = hov_slice == Some(i);
+        let r_eff = ring_r + if hovered { 5.0 } else { 0.0 };
+        let px_c = cx + ang.cos() * r_eff;
+        let py_c = cy + ang.sin() * r_eff;
+        let sx = px_c - card_w * 0.5;
+        let sy = py_c - card_h * 0.5;
 
-        let (title, sub, accent) = match i {
+        let (title, sub, accent, active_badge, cd_ratio) = match i {
             0..=3 => {
                 if let Some(ms) = moves {
                     let ab = ms[i];
-                    let cd = if cs.special_cd_pct > 0 { "Enfriando..." } else { "Listo" };
-                    (format!("[{}] {}", i + 1, ab.name()), cd.to_owned(), ab.color())
+                    let cd_r = 1.0 - f32::from(cs.special_cd_pct) / 100.0;
+                    let cd = if cs.special_cd_pct > 0 {
+                        format!("Recargando {}%", 100 - cs.special_cd_pct)
+                    } else {
+                        "✓ Listo para lanzar".to_owned()
+                    };
+                    (format!("[{}] {}", i + 1, ab.name()), cd, ab.color(), false, Some(cd_r))
                 } else {
-                    (format!("[{}] Habilidad {}", i + 1, i + 1), "Sin bestia".to_owned(), COL_MUTED)
+                    (format!("[{}] Habilidad {}", i + 1, i + 1), "Sin compañero".to_owned(), COL_MUTED, false, None)
                 }
             }
-            4 => ("⚔ Atacar".to_owned(), "Orden ofensiva".to_owned(), COL_CRIMSON),
-            5 => ("🛡 Defender".to_owned(), "Proteger dueño".to_owned(), COL_CYAN),
-            6 => ("✋ Quieto".to_owned(), "Mantener posición".to_owned(), COL_GOLD),
+            4 => (
+                "⚔ Atacar".to_owned(),
+                "Modo agresivo".to_owned(),
+                COL_CRIMSON,
+                beast_opt.is_some_and(|b| b.order == BeastOrder::Attack),
+                None,
+            ),
+            5 => (
+                "🛡 Defender".to_owned(),
+                "Proteger al dueño".to_owned(),
+                COL_CYAN,
+                beast_opt.is_some_and(|b| b.order == BeastOrder::Defend),
+                None,
+            ),
+            6 => (
+                "✋ Quieto".to_owned(),
+                "Mantener posición".to_owned(),
+                COL_GOLD,
+                beast_opt.is_some_and(|b| b.order == BeastOrder::Stay),
+                None,
+            ),
             _ => {
                 let is_out = beast_opt.is_some_and(|b| b.active);
                 if is_out {
-                    ("🐎 Montar".to_owned(), "Subir a tu bestia".to_owned(), COL_EMERALD)
+                    ("🐎 Montar [M]".to_owned(), "Subir a tu bestia".to_owned(), COL_EMERALD, false, None)
                 } else {
-                    ("✦ Sacar".to_owned(), "Desplegar bestia".to_owned(), COL_EMERALD)
+                    ("✦ Sacar [G]".to_owned(), "Desplegar bestia".to_owned(), COL_EMERALD, false, None)
                 }
             }
         };
 
-        let bg = if hovered { COL_CARD_SEL } else { COL_SURFACE };
-        let border = if hovered { accent } else { COL_BORDER };
+        // Glowing radial spoke connecting hub to card
+        let spoke_col = if hovered || active_badge {
+            (accent & 0x00FF_FFFF) | 0xBB00_0000
+        } else {
+            0x3364_748B
+        };
+        for step in [0.46_f32, 0.56, 0.66, 0.76] {
+            let dot = if hovered { 3.5 } else { 2.2 };
+            draw_capsule_shape(
+                batch,
+                [cx + ang.cos() * (r_eff * step) - dot * 0.5, cy + ang.sin() * (r_eff * step) - dot * 0.5, dot, dot],
+                spoke_col,
+            );
+        }
+
+        if hovered {
+            let glow = [sx - 1.5, sy - 1.5, card_w + 3.0, card_h + 3.0];
+            let _ = draw_nine_slice_48(batch, "poke_beasts:gui/rbox_ring", glow, 8.0, (accent & 0x00FF_FFFF) | 0x6600_0000);
+        }
+
+        let bg = if hovered {
+            COL_CARD_SEL
+        } else if active_badge {
+            COL_CARD_HOV
+        } else {
+            COL_SURFACE
+        };
+        let border = if hovered || active_badge { accent } else { COL_BORDER };
         draw_round_box(batch, [sx, sy, card_w, card_h], 7.0, bg, Some(border));
         draw_capsule_shape(batch, [sx + 4.0, sy + 5.0, 3.0, card_h - 10.0], accent);
-        batch.text(&title, [sx + 10.0, sy + 3.0], if hovered { COL_TEXT } else { accent }, true);
-        batch.text(&sub, [sx + 10.0, sy + 13.0], COL_MUTED, false);
+
+        let t_fit = fit_text(batch, &title, card_w - 15.0);
+        let s_fit = fit_text(batch, &sub, card_w - 15.0);
+        batch.text(&t_fit, [sx + 10.0, sy + 3.5], if hovered || active_badge { COL_TEXT } else { accent }, true);
+        batch.text(&s_fit, [sx + 10.0, sy + 13.5], COL_MUTED, false);
+
+        if let Some(ratio) = cd_ratio {
+            draw_round_bar(batch, [sx + 10.0, sy + card_h - 5.5, card_w - 16.0, 3.2], ratio, accent);
+        }
     }
 
-    // Center hub showing active beast name + quick tip
-    draw_round_box(batch, [cx - 44.0, cy - 22.0, 88.0, 44.0], 14.0, COL_SURFACE_HI, Some(COL_CYAN));
-    let hub_title = beast_opt.map_or("Sin equipo", |b| b.name.as_str());
-    let tw = batch.text_width(hub_title);
-    batch.text(hub_title, [cx - tw * 0.5, cy - 11.0], COL_GOLD, true);
-    let tip = "[1-4] Hab · [H] Cerrar";
+    // Center Hub with 3D PokeBeast Portrait, Name, HP bar & Shortcut Hint!
+    let hub_w = 96.0f32;
+    let hub_h = 66.0f32;
+    let hx = cx - hub_w * 0.5;
+    let hy = cy - hub_h * 0.5;
+    let hub_ac = beast_opt.map_or(COL_CYAN, |b| if b.shiny { COL_GOLD } else { b.element().color() });
+    draw_round_box(batch, [hx, hy, hub_w, hub_h], 14.0, COL_SURFACE_HI, Some(hub_ac));
+
+    if let Some(b) = beast_opt {
+        let sp_sc = find_species(&b.kind).map_or(18.0, |s| s.gui_scale) * 0.48;
+        let yaw = ((cs.tick as f32) * 1.6) % 360.0;
+        let _ = batch.entity(
+            &make_gui_entity(&b.kind, &b.variant),
+            GuiEntityView::new(
+                [cx - 18.0, hy + 2.0, cx + 18.0, hy + 34.0],
+                sp_sc,
+                0.08,
+                GuiEntityLook::Turned { yaw, pitch: 8.0 },
+            ),
+        );
+        let h_name = fit_text(batch, &b.name, hub_w - 12.0);
+        let tw = batch.text_width(&h_name);
+        batch.text(&h_name, [cx - tw * 0.5, hy + 34.0], COL_GOLD, true);
+
+        let hp_ratio = (b.hp / b.max_hp.max(1.0)).clamp(0.0, 1.0);
+        draw_round_bar(batch, [hx + 10.0, hy + 45.0, hub_w - 20.0, 4.5], hp_ratio, if b.is_fainted() { COL_CRIMSON } else { COL_EMERALD });
+    } else {
+        let h_name = "Sin equipo";
+        let tw = batch.text_width(h_name);
+        batch.text(h_name, [cx - tw * 0.5, cy - 10.0], COL_MUTED, true);
+    }
+    let tip = "[1-4] · [H] Cerrar";
     let tip_w = batch.text_width(tip);
-    batch.text(tip, [cx - tip_w * 0.5, cy + 3.0], COL_MUTED, false);
+    batch.text(tip, [cx - tip_w * 0.5, hy + hub_h - 13.0], COL_MUTED, false);
 }
 
 fn render_shop_screen(
