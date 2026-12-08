@@ -1,7 +1,7 @@
 schema = 1
 id = "pokesky_lite"
 name = "PokeSky Lite"
-version = "2.6.0"
+version = "2.6.1"
 api = "0.2"
 description = "Cielo atmosferico con nubes pintadas y Via Lactea, 4 modos de textura, apertura dinamica de techos y ocultado de pisos inferiores para Camara Cenital Dungeons, sombras de contacto + 512px opcionales y agua realista."
 authors = ["PokeBeasts"]

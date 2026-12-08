@@ -108,10 +108,10 @@ fn post(input: PostInput) -> vec4<f32> {
         let texel = vec2<i32>(input.uv * frame.resolution);
         let s0 = surface_at(texel);
 
-        // Characters, PokeBeasts, animals & objects (`!s0.present`) get extra-crisp silhouette detection
-        // even when standing right in front of terrain!
+        // Characters, PokeBeasts, animals & objects (`!s0.present`) get crisp outer silhouettes
+        // without drawing dark ink lines across small internal seams (wool layers, beaks, wings).
         var sil_edge = select(
-            smoothstep(0.038, 0.115, rel_jump),
+            smoothstep(0.068, 0.175, rel_jump),
             smoothstep(0.062, 0.165, rel_jump),
             s0.present,
         );

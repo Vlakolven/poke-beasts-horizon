@@ -6,7 +6,9 @@ override hand_light_reflect: f32 = 0.65;
 override warm_lights: f32 = 0.55;
 
 fn entity(input: EntityInput) -> Surface {
-    if input.albedo.a * input.tint.a < 0.01 {
+    let out_alpha = input.albedo.a * input.tint.a;
+    // Match Minecraft's standard 0.1 cutout threshold under `coverage = "pack"` so sheep wool, chicken wings/wattles & armor never show dirty alpha-fringe glitches!
+    if out_alpha < 0.1 {
         discard;
     }
 
@@ -53,18 +55,20 @@ fn entity(input: EntityInput) -> Surface {
         let view_dir = -input.position / max(length(input.position), 0.001);
         let day_w = daylight();
         let clear = 1.0 - frame.rain * 0.50;
-        let sun_sh = select(1.0, sample_light_shadow(input.position, input.normal), real_shadows);
+        let n_len = length(input.normal);
+        let n = select(vec3<f32>(0.0, 1.0, 0.0), input.normal / max(n_len, 0.0001), n_len > 0.001);
+        let sun_sh = select(1.0, sample_light_shadow(input.position, n), real_shadows);
 
         if is_real {
-            let ndotl = max(dot(input.normal, light_dir), 0.0);
+            let ndotl = max(dot(n, light_dir), 0.0);
             let direct = sky_l * clear * sun_sh;
             let half_raw = view_dir + light_dir;
             let half_v = half_raw / max(length(half_raw), 0.001);
-            let spec = pow(max(dot(input.normal, half_v), 0.0), 32.0) * direct * 0.26;
+            let spec = pow(max(dot(n, half_v), 0.0), 32.0) * direct * 0.26;
             let sun_tint = mix(vec3<f32>(0.62, 0.78, 1.02), vec3<f32>(1.12, 1.04, 0.90), day_w);
             col = col * mix(0.72, 1.10, ndotl * direct) + sun_tint * spec;
         } else if is_cel && cel_shading > 0.001 {
-            let ndotl = dot(input.normal, light_dir);
+            let ndotl = dot(n, light_dir);
             let lit_band = smoothstep(-0.08, 0.04, ndotl) * sun_sh;
             let hi_band = smoothstep(0.54, 0.64, ndotl) * sun_sh;
             let cel_factor = 0.46 + 0.64 * lit_band + 0.16 * hi_band;
@@ -74,10 +78,10 @@ fn entity(input: EntityInput) -> Surface {
             let cel_col = col * cel_factor * tint_mix;
             col = mix(col, cel_col, cel_shading);
 
-            let fresnel = 1.0 - abs(dot(view_dir, input.normal));
-            let rim = smoothstep(0.50, 0.60, fresnel) * smoothstep(-0.24, 0.30, ndotl) * sun_sh;
+            let fresnel = 1.0 - abs(dot(view_dir, n));
+            let rim = smoothstep(0.54, 0.66, fresnel) * smoothstep(-0.24, 0.30, ndotl) * sun_sh * select(0.0, 1.0, n_len > 0.001);
             let rim_tint = mix(vec3<f32>(0.52, 0.74, 1.08), vec3<f32>(1.14, 1.02, 0.78), day_w);
-            col += flashed * rim_tint * rim * (0.25 + 0.75 * sky_l) * cel_shading * clear * 0.72;
+            col += flashed * rim_tint * rim * (0.25 + 0.75 * sky_l) * cel_shading * clear * 0.62;
         } else if real_shadows {
             col *= mix(0.65, 1.0, sun_sh);
         }
@@ -100,5 +104,5 @@ fn entity(input: EntityInput) -> Surface {
         }
     }
 
-    return Surface(vec4<f32>(max(col, vec3<f32>(0.0)), input.albedo.a * input.tint.a));
+    return Surface(vec4<f32>(max(col, vec3<f32>(0.0)), out_alpha));
 }
